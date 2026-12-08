@@ -127,13 +127,14 @@ class ShoppingWriter:
             await self._check_add_onhand_off()
             await self._send(plan.operations)
         except _Stale as err:
+            # A conflict, not a fault: like the refusals, it isn't logged as an error.
             LOGGER.debug("Not sent: %s", err)
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key=CHANGED_IN_TANDOOR
             ) from err
         except TandoorNotFoundError as err:
             # An entry went between the re-read and the write.
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key=CHANGED_IN_TANDOOR
             ) from err
         except TandoorWriteDenied as err:

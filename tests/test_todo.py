@@ -306,8 +306,14 @@ async def todo(hass: HomeAssistant, service: str, **data: Any) -> None:
     )
 
 
-async def refused(hass: HomeAssistant, service: str, **data: Any) -> str | None:
-    with pytest.raises(HomeAssistantError) as raised:
+async def refused(
+    hass: HomeAssistant,
+    service: str,
+    *,
+    kind: type[HomeAssistantError] = HomeAssistantError,
+    **data: Any,
+) -> str | None:
+    with pytest.raises(kind) as raised:
         await todo(hass, service, **data)
     return raised.value.translation_key
 
@@ -513,9 +519,10 @@ async def test_changed_in_tandoor_since_drawn_is_refused(
 ) -> None:
     tandoor.touch(1073, amount=4.0)  # someone changed it in Tandoor
 
-    assert await refused(hass, "update_item", item="food-8", rename="zz-red onion") == (
-        "changed_in_tandoor"
-    )
+    # A ServiceValidationError: a conflict, not a fault, so Home Assistant doesn't log it.
+    assert await refused(
+        hass, "update_item", kind=ServiceValidationError, item="food-8", rename="zz-red onion"
+    ) == ("changed_in_tandoor")
 
     assert sent(aioclient_mock) == [
         ("GET", f"{SHOPPING}1071/", None),
@@ -534,9 +541,9 @@ async def test_gone_from_tandoor_since_drawn_is_refused(
     assert await refused(hass, "update_item", item="food-7", rename="beef mince — 1 kg") == (
         "mixed_units"
     )
-    assert await refused(hass, "update_item", item="food-7", rename="beef mince — 1000 g") == (
-        "changed_in_tandoor"
-    )
+    assert await refused(
+        hass, "update_item", kind=ServiceValidationError, item="food-7", rename="beef mince — 1000 g"
+    ) == ("changed_in_tandoor")
 
     assert sent(aioclient_mock) == [("GET", f"{SHOPPING}1067/", None), FULL_READ]
     assert "food-7" not in by_uid(await get_items(hass))
