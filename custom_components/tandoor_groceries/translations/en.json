@@ -78,6 +78,33 @@
     },
     "update_failed": {
       "message": "Reading Tandoor failed: {error}"
+    },
+    "changed_in_tandoor": {
+      "message": "Changed in Tandoor, look again. The list has been read again and shows what Tandoor has now."
+    },
+    "one_change_at_a_time": {
+      "message": "Change one thing at a time: the name, the amount, or whether it is ticked."
+    },
+    "mixed_units": {
+      "message": "Edit this one in Tandoor. Home Assistant changes the amount only of a line in a single unit, written in that unit (for example \"Flour — 500 g\")."
+    },
+    "untick_first": {
+      "message": "Untick it first. A ticked line can't be renamed or given a new amount."
+    },
+    "empty_item": {
+      "message": "Type the food's name, for example \"2 milk\" or \"500 g flour\"."
+    },
+    "bad_amount": {
+      "message": "Write the amount as a number after the dash, for example \"Onion — 3\" or \"Flour — 500 g\". The number is how much is needed in all."
+    },
+    "add_onhand_on": {
+      "message": "Turn off \"add to on hand when ticked\" in Tandoor's shopping settings first. With it on, Tandoor clears a food's \"on hand\" whenever a line is changed, so Home Assistant changes nothing."
+    },
+    "token_read_only": {
+      "message": "This Tandoor token can only read. Make a read and write token in Tandoor (Settings → API), then delete this one there; Home Assistant then asks for the new token."
+    },
+    "write_failed": {
+      "message": "Tandoor didn't take the change: {error}. The list shows what Tandoor has now."
     }
   },
   "issues": {
@@ -88,6 +115,14 @@
     "shopping_list_full": {
       "title": "Tandoor's shopping list is full",
       "description": "Tandoor returns at most 1000 shopping-list entries, and the list has reached that. Lines past the first 1000 don't show in Home Assistant. Tick or delete old lines in Tandoor."
+    },
+    "add_onhand_on": {
+      "title": "Turn off \"add to on hand when ticked\" in Tandoor",
+      "description": "Tandoor's shopping setting \"add to on hand when ticked\" is on for {username}. With it on, Tandoor clears a food's \"on hand\" whenever a shopping-list line is changed, so Home Assistant makes no changes to the list until it is off. In Tandoor, go to Settings → Shopping and turn it off. This notice goes away at the next hourly check, or with the next change made from Home Assistant."
+    },
+    "token_read_only": {
+      "title": "The Tandoor token can only read",
+      "description": "Tandoor refused a change from Home Assistant because the API token for {username} can only read, so the shopping list can't be changed from Home Assistant. In Tandoor, go to Settings → API, make a token with read and write access, then delete the old one. Home Assistant then asks for the new token. This notice goes away once a change goes through, or at the next daily check of the token."
     }
   }
 }

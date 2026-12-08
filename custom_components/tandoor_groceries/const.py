@@ -35,6 +35,8 @@ CONNECTOR_CHECK_INTERVAL: Final = timedelta(hours=1)
 # Repair issues (their ids get the config entry id appended).
 ISSUE_CONNECTOR: Final = "connector_enabled"
 ISSUE_LIST_FULL: Final = "shopping_list_full"
+ISSUE_ADD_ONHAND: Final = "add_onhand_on"
+ISSUE_TOKEN_READ_ONLY: Final = "token_read_only"
 
 # Tandoor's largest page size (DefaultPagination.max_page_size in Tandoor 2.7.9).
 PAGE_SIZE: Final = 200

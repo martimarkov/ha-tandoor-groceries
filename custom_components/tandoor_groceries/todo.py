@@ -1,10 +1,15 @@
 """The to-do list ``todo.tandoor_shopping_list`` (device "Tandoor", entity "Shopping list").
 
 One item per food and state, its units joined, the Pantry taken off (PLAN.md 3.4 and
-shopping/items.py). Read-only for now: adding, ticking, renaming and deleting come with
-milestone A3, so the entity offers none of them yet.
+shopping/items.py).
 
-It follows two coordinators: the shopping list (every 60 s) and the Pantry (every 5 minutes).
+Items can be added, ticked, unticked, renamed, given a new amount ("Onion — 5" is the new total)
+and deleted; writer.py sends each change to Tandoor at once under the conflict rules, and the
+list is read again straight after. A token known to be read-only (its scope, read daily) offers
+none of these.
+
+It follows three coordinators: the shopping list (every 60 s), the Pantry (every 5 minutes)
+and the token (daily, for its scope).
 """
 
 from __future__ import annotations
@@ -26,9 +31,16 @@ from .const import DOMAIN
 from .coordinator import ShoppingCoordinator, TandoorConfigEntry
 from .shopping.items import FoodItem, food_items
 from .shopping.merge import merge
+from .writer import ShoppingWriter
 
-# Coordinators do the reading; the entity never calls Tandoor itself.
+# Coordinators do the reading. Writes go through ShoppingWriter, which runs one at a time itself.
 PARALLEL_UPDATES = 0
+
+WRITE_FEATURES = (
+    TodoListEntityFeature.CREATE_TODO_ITEM
+    | TodoListEntityFeature.UPDATE_TODO_ITEM
+    | TodoListEntityFeature.DELETE_TODO_ITEM
+)
 
 
 async def async_setup_entry(
@@ -37,7 +49,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add the shopping list."""
-    async_add_entities([TandoorShoppingList(entry)])
+    async_add_entities([TandoorShoppingList(hass, entry)])
 
 
 class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity):
@@ -45,12 +57,13 @@ class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity
 
     _attr_has_entity_name = True
     _attr_translation_key = "shopping_list"
-    _attr_supported_features = TodoListEntityFeature(0)
 
-    def __init__(self, entry: TandoorConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
         """Show the entry's shopping list and Pantry."""
         super().__init__(entry.runtime_data.shopping)
         self._pantry = entry.runtime_data.pantry
+        self._token = entry.runtime_data.token
+        self._writer = ShoppingWriter(hass, entry, lambda: self.items)
         assert entry.unique_id is not None
         self._attr_unique_id = f"{entry.unique_id}-shopping_list"
         self._attr_device_info = DeviceInfo(
@@ -64,10 +77,34 @@ class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity
         """The items shown, with the entries behind each (the snapshot for writing back)."""
         self._update_items()
 
+    @property
+    def supported_features(self) -> TodoListEntityFeature:
+        """Add, change and delete, unless the token is known to be read-only."""
+        token = self._token.data
+        if token is not None and not token.can_write:
+            return TodoListEntityFeature(0)
+        return WRITE_FEATURES
+
     async def async_added_to_hass(self) -> None:
-        """Also follow the Pantry."""
+        """Also follow the Pantry and the token."""
         await super().async_added_to_hass()
         self.async_on_remove(self._pantry.async_add_listener(self._handle_coordinator_update))
+        self.async_on_remove(self._token.async_add_listener(self._handle_coordinator_update))
+
+    async def async_create_todo_item(self, item: TodoItem) -> None:
+        """Add a typed item to Tandoor's list: "2 milk", "500 g flour", "Flour — 2 kg"."""
+        await self._writer.async_add(item.summary or "")
+
+    async def async_update_todo_item(self, item: TodoItem) -> None:
+        """Tick, untick, rename, or set a new total amount."""
+        assert item.uid is not None
+        await self._writer.async_update(
+            item.uid, item.summary, item.status == TodoItemStatus.COMPLETED
+        )
+
+    async def async_delete_todo_items(self, uids: list[str]) -> None:
+        """Delete the Tandoor entries behind these items."""
+        await self._writer.async_delete(uids)
 
     @callback
     def _handle_coordinator_update(self) -> None:

@@ -1,4 +1,5 @@
-"""Repair notices that need no form: Tandoor's own Home Assistant connector, a full list.
+"""Repair notices that need no form: Tandoor's own Home Assistant connector, a full list,
+Tandoor's "add to on hand when ticked" setting turned on, and a token that can only read.
 
 (Notices with a fix form, such as "Tesco login needed", will live in repairs.py: Home Assistant
 treats a repairs.py without ``async_create_fix_flow`` as broken.)
@@ -10,7 +11,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN, ISSUE_CONNECTOR, ISSUE_LIST_FULL, LOGGER
+from .const import (
+    CONF_USERNAME,
+    DOMAIN,
+    ISSUE_ADD_ONHAND,
+    ISSUE_CONNECTOR,
+    ISSUE_LIST_FULL,
+    ISSUE_TOKEN_READ_ONLY,
+    LOGGER,
+)
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 
 
@@ -77,4 +86,44 @@ def set_list_full(hass: HomeAssistant, entry: ConfigEntry, full: bool) -> None:
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_LIST_FULL,
+    )
+
+
+def set_add_onhand(hass: HomeAssistant, entry: ConfigEntry, on: bool) -> None:
+    """Raise or clear "Turn off 'add to on hand when ticked' in Tandoor".
+
+    With that setting on, Tandoor clears a food's "on hand" whenever one of its shopping entries
+    is changed without ``checked: true``, so Home Assistant refuses every write until it is off.
+    """
+    issue_id = _issue_id(ISSUE_ADD_ONHAND, entry)
+    if not on:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_ADD_ONHAND,
+        translation_placeholders={"username": entry.data.get(CONF_USERNAME, "")},
+    )
+
+
+def set_token_read_only(hass: HomeAssistant, entry: ConfigEntry, read_only: bool) -> None:
+    """Raise or clear "The Tandoor token can only read"."""
+    issue_id = _issue_id(ISSUE_TOKEN_READ_ONLY, entry)
+    if not read_only:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_TOKEN_READ_ONLY,
+        translation_placeholders={"username": entry.data.get(CONF_USERNAME, "")},
     )

@@ -280,6 +280,11 @@ class AccessToken:
     expires: datetime | None
     created: datetime | None
 
+    @property
+    def can_write(self) -> bool:
+        """Whether the token's scope lets it change things ("read write"); Tandoor needs it."""
+        return "write" in self.scope.split()
+
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> AccessToken:
         """Read an AccessTokenSerializer object, keeping only the token's last 4 characters."""

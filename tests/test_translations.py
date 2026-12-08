@@ -28,3 +28,31 @@ def test_every_flow_error_and_abort_has_text() -> None:
 
     assert used_errors <= set(config["error"])
     assert used_aborts <= set(config["abort"])
+
+
+def _keys(module: object) -> set[str]:
+    """A module's string constants that look like translation keys ("changed_in_tandoor")."""
+    return {
+        value
+        for name, value in vars(module).items()
+        if name.isupper()
+        and name != "DOMAIN"
+        and isinstance(value, str)
+        and re.fullmatch(r"[a-z_]+", value)
+    }
+
+
+def test_every_exception_and_notice_has_text() -> None:
+    from custom_components.tandoor_groceries import const, writer
+    from custom_components.tandoor_groceries.shopping import edits
+
+    strings = load("strings.json")
+    source = "\n".join(path.read_text() for path in COMPONENT.rglob("*.py"))
+    literal = set(re.findall(r'translation_key="(\w+)"', source))
+    issue_keys = {value for name, value in vars(const).items() if name.startswith("ISSUE_")}
+
+    assert literal | _keys(writer) | _keys(edits) <= set(strings["exceptions"]) | issue_keys
+    assert issue_keys <= set(strings["issues"])
+    for section in ("exceptions", "issues"):
+        for key, text in strings[section].items():
+            assert all(value.strip() for value in text.values()), (section, key)
