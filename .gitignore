@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+# Secrets: never commit tokens or env files
+.tokens.json
+*.env
+.env
+.DS_Store

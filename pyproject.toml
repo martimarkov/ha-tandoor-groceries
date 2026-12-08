@@ -1,0 +1,32 @@
+[project]
+name = "ha-tandoor-groceries"
+version = "0.1.0"
+description = "Home Assistant custom integration: Tandoor's shopping list as one line per food, minus the Pantry"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.14.2"
+# The integration itself has no requirements: Home Assistant already ships aiohttp.
+dependencies = []
+
+[dependency-groups]
+dev = [
+    # Home Assistant's own test package. It replaced pytest-homeassistant-custom-component,
+    # which stopped at Home Assistant 2026.10.4. Keep it on the Home Assistant version we run.
+    "pytest-homeassistant==2026.12.0",
+    "aioresponses==0.7.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# "-p no:respx": Home Assistant installs its httpx alias before respx loads (pytest-homeassistant README).
+# "-m 'not live'": live tests only run when asked for with "pytest -m live".
+addopts = "-p no:respx --strict-markers -m 'not live'"
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "live: reads the local test Tandoor on 127.0.0.1 (opt in with: pytest -m live)",
+]
