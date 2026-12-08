@@ -144,11 +144,19 @@ class ShoppingEntry:
     created_at: datetime | None = None
     completed_at: datetime | None = None
     meal: Meal | None = None
+    list_recipe: int | None = None
+    """The recipe on the shopping list this entry came from; None for an entry typed in."""
+
+    @property
+    def is_manual(self) -> bool:
+        """Whether the entry was typed in (by hand or from Home Assistant), not from a recipe."""
+        return self.list_recipe is None
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> ShoppingEntry:
         """Read a ShoppingListEntrySerializer object."""
         unit = data.get("unit")
+        list_recipe = data.get("list_recipe")
         return cls(
             id=data["id"],
             food=Food.from_api(data["food"]),
@@ -159,6 +167,7 @@ class ShoppingEntry:
             created_at=_datetime(data.get("created_at")),
             completed_at=_datetime(data.get("completed_at")),
             meal=_meal(data.get("list_recipe_data")),
+            list_recipe=int(list_recipe) if list_recipe is not None else None,
         )
 
 

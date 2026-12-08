@@ -36,6 +36,8 @@ def test_shopping_entries_from_a_meal_plan_and_typed_in() -> None:
     assert curry.meal.when == datetime(2026, 12, 14, 18, 30, tzinfo=UTC)
     assert curry.meal.meal_plan_id == 569
     assert curry.updated_at == datetime(2026, 12, 8, 19, 3, 57, 361404, tzinfo=UTC)
+    assert curry.list_recipe == 216
+    assert curry.is_manual is False
 
     assert entries[1068].amount == 1.3333  # scaled recipe amounts keep Tandoor's 4 decimals
 
@@ -45,6 +47,8 @@ def test_shopping_entries_from_a_meal_plan_and_typed_in() -> None:
     assert typed.meal is None
     assert typed.checked is True
     assert typed.completed_at is not None
+    assert typed.list_recipe is None
+    assert typed.is_manual is True
 
     assert entries[1074].amount == 0.0  # typed with no amount
 
