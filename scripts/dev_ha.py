@@ -8,6 +8,23 @@
     uv run python scripts/dev_ha.py reauth         answer a reauth prompt with a local test token
     uv run python scripts/dev_ha.py stop           stop Home Assistant
 
+Changing the list through Home Assistant (each prints "done" or Home Assistant's error):
+
+    uv run python scripts/dev_ha.py add-item "500 g flour"      todo.add_item
+    uv run python scripts/dev_ha.py tick food-12                todo.update_item, ticked
+    uv run python scripts/dev_ha.py untick food-12-done         todo.update_item, unticked
+    uv run python scripts/dev_ha.py rename food-12 "Flour — 1 kg"   todo.update_item, new text
+    uv run python scripts/dev_ha.py remove food-12 food-13-done todo.remove_item
+    uv run python scripts/dev_ha.py refresh                     tandoor_groceries.refresh
+
+Items are named by id (from ``items``) or by their exact text. Reading and changing the local
+test Tandoor directly, as the test user (``--user``, default sam), to play "someone in Tandoor":
+
+    uv run python scripts/dev_ha.py tandoor list              the user's shopping entries
+    uv run python scripts/dev_ha.py tandoor tick 101 102      tick entries (bulk)
+    uv run python scripts/dev_ha.py tandoor untick 101        untick entries (bulk)
+    uv run python scripts/dev_ha.py tandoor amount 101 3      set an entry's amount
+
 ``prepare`` pins Home Assistant's web server to 127.0.0.1:8124. Since 2026.12 Home Assistant keeps
 its HTTP settings in .storage/http, not configuration.yaml: an ``http:`` YAML section is copied
 there once as a trial that has to be confirmed in the web interface within 5 minutes, and if it
@@ -344,6 +361,121 @@ async def stop(ha: DevHA, _args: argparse.Namespace) -> None:
     print(f"stop: HTTP {code}")
 
 
+# -- changing the list through Home Assistant -----------------------------------------------
+
+
+async def call_service(ha: DevHA, domain: str, service: str, data: dict[str, Any]) -> None:
+    await ha.sign_in()
+    code, body = await ha.rest("POST", f"/api/services/{domain}/{service}", data)
+    if code == 200:
+        print(f"{domain}.{service}: done")
+        return
+    message = body.get("message") if isinstance(body, dict) else body
+    print(f"{domain}.{service}: refused (HTTP {code}): {message}")
+
+
+def need(args: argparse.Namespace, count: int, usage: str) -> list[str]:
+    if len(args.args) < count:
+        sys.exit(f"Usage: dev_ha.py {args.command} {usage}")
+    return args.args
+
+
+async def add_item(ha: DevHA, args: argparse.Namespace) -> None:
+    (text, *_) = need(args, 1, '"2 milk"')
+    await call_service(ha, "todo", "add_item", {"entity_id": ENTITY, "item": text})
+
+
+async def tick(ha: DevHA, args: argparse.Namespace) -> None:
+    (item, *_) = need(args, 1, "food-12")
+    status = "completed" if args.command == "tick" else "needs_action"
+    await call_service(
+        ha, "todo", "update_item", {"entity_id": ENTITY, "item": item, "status": status}
+    )
+
+
+async def rename(ha: DevHA, args: argparse.Namespace) -> None:
+    item, text, *_ = need(args, 2, 'food-12 "Flour — 1 kg"')
+    await call_service(
+        ha, "todo", "update_item", {"entity_id": ENTITY, "item": item, "rename": text}
+    )
+
+
+async def remove(ha: DevHA, args: argparse.Namespace) -> None:
+    uids = need(args, 1, "food-12 [food-13-done ...]")
+    await call_service(ha, "todo", "remove_item", {"entity_id": ENTITY, "item": uids})
+
+
+async def refresh(ha: DevHA, _args: argparse.Namespace) -> None:
+    await call_service(ha, DOMAIN, "refresh", {})
+
+
+# -- the local test Tandoor, directly ----------------------------------------------------------
+
+
+class LocalTandoor:
+    """The local test Tandoor as one test user. Never prints the token."""
+
+    def __init__(self, session: aiohttp.ClientSession, user: str) -> None:
+        self.session = session
+        self.base_url, token = tandoor_login(user, None)
+        self._headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+
+    async def call(self, method: str, path: str, body: Any = None) -> Any:
+        async with self.session.request(
+            method, self.base_url + path, json=body, headers=self._headers
+        ) as response:
+            text = await response.text()
+            if response.status >= 400:
+                sys.exit(f"{method} {path}: HTTP {response.status} {text[:300]}")
+            return json.loads(text) if text else None
+
+
+def describe(entry: dict[str, Any]) -> str:
+    unit = (entry.get("unit") or {}).get("name") or ""
+    amount = f"{entry['amount']:g} {unit}".strip()
+    mark = "x" if entry["checked"] else " "
+    plan = (entry.get("list_recipe_data") or {}).get("meal_plan_data") or {}
+    if entry.get("list_recipe") is None:
+        source = "typed in"
+    else:
+        day = (plan.get("from_date") or "")[:10]
+        source = f"recipe {plan.get('recipe_name') or '?'} {day} (meal plan {plan.get('id')})"
+    return (
+        f"[{mark}] {entry['id']:>6}  {entry['food']['name']} — {amount}  ·  {source}  ·  "
+        f"updated {entry['updated_at']}"
+    )
+
+
+async def tandoor(_ha: DevHA, args: argparse.Namespace) -> None:
+    action, *rest = need(args, 1, "list | tick ID... | untick ID... | amount ID AMOUNT")
+    local = LocalTandoor(_ha.session, args.user)
+    if action == "list":
+        page = await local.call("GET", "/api/shopping-list-entry/?page_size=200")
+        print(f"{page['count']} entries for {args.user} (server time {page['timestamp']})")
+        for entry in page["results"]:
+            print(describe(entry))
+    elif action in ("tick", "untick") and rest:
+        ids = [int(value) for value in rest]
+        reply = await local.call(
+            "POST",
+            "/api/shopping-list-entry/bulk/",
+            {"ids": ids, "checked": action == "tick"},
+        )
+        print(f"{action}: {ids} at {reply['timestamp']}")
+    elif action == "amount" and len(rest) == 2:
+        entry_id, amount = int(rest[0]), float(rest[1])
+        entry = await local.call("GET", f"/api/shopping-list-entry/{entry_id}/")
+        # Always send the entry's own "checked": Tandoor treats a missing one as unticked.
+        changed = await local.call(
+            "PATCH",
+            f"/api/shopping-list-entry/{entry_id}/",
+            {"amount": amount, "checked": entry["checked"]},
+        )
+        print(describe(changed))
+    else:
+        sys.exit("Usage: dev_ha.py tandoor list | tick ID... | untick ID... | amount ID AMOUNT")
+
+
 COMMANDS = {
     "prepare": None,
     "onboard": onboard,
@@ -352,12 +484,23 @@ COMMANDS = {
     "status": status,
     "items": items,
     "stop": stop,
+    "add-item": add_item,
+    "tick": tick,
+    "untick": tick,
+    "rename": rename,
+    "remove": remove,
+    "refresh": refresh,
+    "tandoor": tandoor,
 }
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="See the top of scripts/dev_ha.py for every command.",
+    )
     parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument("args", nargs="*", help="what the command works on (see above)")
     parser.add_argument("--user", default="sam", help="local test Tandoor user (default sam)")
     parser.add_argument("--token-file", type=Path, help="a file holding just a Tandoor token")
     args = parser.parse_args()
