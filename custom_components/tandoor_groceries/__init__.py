@@ -30,7 +30,7 @@ from .coordinator import (
 from .issues import async_check_connector
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 
-PLATFORMS: list[Platform] = []
+PLATFORMS: list[Platform] = [Platform.TODO]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:

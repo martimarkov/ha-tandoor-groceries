@@ -62,6 +62,13 @@
       }
     }
   },
+  "entity": {
+    "todo": {
+      "shopping_list": {
+        "name": "Shopping list"
+      }
+    }
+  },
   "exceptions": {
     "auth_failed": {
       "message": "Tandoor refused the token."
