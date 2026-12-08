@@ -1,10 +1,25 @@
-"""Async client for Tandoor 2.7.9's REST API: the reads (milestone A1).
+"""Async client for Tandoor 2.7.9's REST API: reads (milestone A1) and shopping-list writes (A3).
 
 Every call sends ``Authorization: Bearer <token>``. Lists are read in full: the client asks for
 200 per page (Tandoor's maximum) and follows ``next`` until it is null.
 
+Writes touch shopping-list entries only, and follow what Tandoor 2.7.9 does with them
+(cookbook/serializer.py, ShoppingListEntrySerializer):
+
+- a food is always sent by name, never by id: ``{"food": {"name": ...}}`` finds the food
+  case-insensitively (also by its plural) or creates it, while a food id together with a name
+  would rename that food in every recipe;
+- a unit is sent by name too, and only names of units Tandoor already has (it would create others);
+- every PATCH carries ``checked``: without it, or with false, Tandoor clears ``completed_at``, and
+  when the user's ``shopping_add_onhand`` is on it also clears the food's "on hand".
+
 Errors:
-- ``TandoorAuthError``: 401 or 403. Tandoor 2.7.9 answers a wrong or expired token with 403.
+- ``TandoorAuthError``: 401, or 403 on a read. Tandoor 2.7.9 answers a wrong or revoked token
+  with 403.
+- ``TandoorWriteDenied``: 403 on a write. A read-only token gets the same 403 as a revoked one,
+  so this does not mean "new token needed" by itself (writer.py tells the two apart).
+- ``TandoorNotFoundError``: 404, such as an entry deleted in Tandoor meanwhile.
+- ``TandoorValidationError``: 400; Tandoor's reply, shortened, is in the message.
 - ``TandoorConnectionError``: Tandoor can't be reached, or it took too long.
 - ``TandoorError``: anything else (other HTTP errors, a reply that isn't the expected JSON).
 """
@@ -12,6 +27,7 @@ Errors:
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -49,8 +65,33 @@ class TandoorConnectionError(TandoorError):
     """Tandoor couldn't be reached, or didn't answer in time."""
 
 
+class TandoorNotFoundError(TandoorError):
+    """Tandoor has nothing at that address (404): for an entry, it was deleted or never there."""
+
+
+class TandoorWriteDenied(TandoorError):
+    """Tandoor refused a write (403).
+
+    Not a TandoorAuthError: a token whose scope lacks ``write`` gets exactly this answer while
+    its reads still work, so it must not start reauth on its own.
+    """
+
+
+class TandoorValidationError(TandoorError):
+    """Tandoor refused what was sent (400); ``detail`` is its reply, shortened."""
+
+    def __init__(self, message: str, detail: str) -> None:
+        """Keep Tandoor's reply for the error message."""
+        super().__init__(message)
+        self.detail = detail
+
+
+# Tandoor's 400 replies list the fields it refused; this much is plenty for a message.
+_DETAIL_LENGTH = 200
+
+
 class TandoorClient:
-    """Reads Tandoor's shopping list, Pantry, units and the token user's settings."""
+    """Reads Tandoor's shopping list, Pantry, units and settings; writes shopping-list entries."""
 
     def __init__(
         self,
@@ -92,6 +133,27 @@ class TandoorClient:
             timestamp=timestamp,
             count=count,
         )
+
+    async def get_shopping_entry(self, entry_id: int) -> ShoppingEntry:
+        """Read one shopping entry; TandoorNotFoundError if it is gone.
+
+        Unlike the list, this finds ticked entries of any age.
+        """
+        data = await self._request("GET", self._entry_url(entry_id))
+        return ShoppingEntry.from_api(_expect_dict(data))
+
+    async def get_shopping_count(self) -> int:
+        """Return how many entries a full read would return, from one entry's worth of reply.
+
+        Tandoor counts unticked entries plus those ticked within the recent-days window, at most
+        1000, the same entries a full read returns.
+        """
+        url = self._url("api/shopping-list-entry/").with_query({"page_size": 1})
+        page = _expect_dict(await self._request("GET", url))
+        try:
+            return int(page["count"])
+        except (KeyError, TypeError, ValueError) as err:
+            raise TandoorError("Tandoor's shopping-list reply has no count") from err
 
     async def get_user_preference(self) -> UserPreference:
         """Read the token user's preferences, including ``shopping_add_onhand``."""
@@ -165,10 +227,74 @@ class TandoorClient:
         results, _, _ = await self._get_all("api/connector-config/")
         return [ConnectorConfig.from_api(item) for item in results]
 
+    # -- shopping-list writes ---------------------------------------------------------------
+
+    async def create_shopping_entry(
+        self, food_name: str, amount: float, unit_name: str | None = None
+    ) -> ShoppingEntry:
+        """Add an unticked entry. Tandoor finds the food and unit by name, or creates them.
+
+        Send only the names of units Tandoor already has. The new entry belongs to no recipe.
+        """
+        body = {
+            "food": {"name": food_name},
+            "unit": {"name": unit_name} if unit_name else None,
+            "amount": amount,
+            "checked": False,
+        }
+        data = await self._request("POST", self._url("api/shopping-list-entry/"), json=body)
+        return ShoppingEntry.from_api(_expect_dict(data))
+
+    async def patch_shopping_entry(
+        self,
+        entry_id: int,
+        *,
+        checked: bool,
+        amount: float | None = None,
+        food_name: str | None = None,
+    ) -> ShoppingEntry:
+        """Change an entry's amount or move it to another food (found or created by name).
+
+        ``checked`` is required and must be the entry's current value: Tandoor treats a missing
+        or false ``checked`` as "unticked" and clears ``completed_at``, and on hand too when the
+        user's ``shopping_add_onhand`` is on. The food is sent by name only, never by id.
+        """
+        body: dict[str, Any] = {"checked": checked}
+        if amount is not None:
+            body["amount"] = amount
+        if food_name is not None:
+            body["food"] = {"name": food_name}
+        data = await self._request("PATCH", self._entry_url(entry_id), json=body)
+        return ShoppingEntry.from_api(_expect_dict(data))
+
+    async def bulk_check(self, entry_ids: Sequence[int], checked: bool) -> datetime | None:
+        """Tick (``checked`` True) or untick entries; return Tandoor's time of the change.
+
+        Tandoor sets ``updated_at`` and ``completed_at`` and quietly skips ids that aren't the
+        user's or their household's.
+        """
+        body = {"ids": list(entry_ids), "checked": checked}
+        data = _expect_dict(
+            await self._request("POST", self._url("api/shopping-list-entry/bulk/"), json=body)
+        )
+        return _parse_timestamp(data.get("timestamp"))
+
+    async def delete_shopping_entry(self, entry_id: int) -> bool:
+        """Delete an entry. Return False if it was already gone (a 404 counts as done)."""
+        try:
+            await self._request("DELETE", self._entry_url(entry_id))
+        except TandoorNotFoundError:
+            _LOGGER.debug("Shopping entry %s was already gone", entry_id)
+            return False
+        return True
+
     # -- plumbing ---------------------------------------------------------------------------
 
     def _url(self, path: str) -> URL:
         return URL(str(self._base) + path.lstrip("/"), encoded=True)
+
+    def _entry_url(self, entry_id: int) -> URL:
+        return self._url(f"api/shopping-list-entry/{int(entry_id)}/")
 
     def _next_url(self, next_link: str) -> URL:
         """Follow ``next`` on our own scheme and host.
@@ -216,17 +342,35 @@ class TandoorClient:
         raise TandoorError(f"Tandoor's list {path} has more than {MAX_PAGES} pages")
 
     async def _get_json(self, url: URL) -> Any:
-        _LOGGER.debug("GET %s", url)
+        return await self._request("GET", url)
+
+    async def _request(self, method: str, url: URL, json: Any = None) -> Any:
+        """Send one request; return the parsed JSON reply, or None for 204 No Content."""
+        _LOGGER.debug("%s %s", method, url)
+        write = method != "GET"
+        options: dict[str, Any] = {"headers": self._headers, "timeout": self._timeout}
+        if json is not None:
+            options["json"] = json
         try:
-            async with self._session.get(
-                url, headers=self._headers, timeout=self._timeout
-            ) as response:
-                if response.status in (401, 403):
-                    raise TandoorAuthError(
-                        f"Tandoor refused the token (HTTP {response.status})"
+            async with self._session.request(method, url, **options) as response:
+                status = response.status
+                if status == 401 or (status == 403 and not write):
+                    raise TandoorAuthError(f"Tandoor refused the token (HTTP {status})")
+                if status == 403:
+                    raise TandoorWriteDenied(
+                        f"Tandoor refused the change to {url.path} (HTTP 403)"
                     )
-                if response.status >= 400:
-                    raise TandoorError(f"Tandoor answered HTTP {response.status} for {url.path}")
+                if status == 404:
+                    raise TandoorNotFoundError(f"Tandoor has nothing at {url.path} (HTTP 404)")
+                if status == 400:
+                    detail = " ".join((await response.text()).split())[:_DETAIL_LENGTH]
+                    raise TandoorValidationError(
+                        f"Tandoor refused the change to {url.path}: {detail}", detail
+                    )
+                if status >= 400:
+                    raise TandoorError(f"Tandoor answered HTTP {status} for {url.path}")
+                if status == 204:
+                    return None
                 try:
                     return await response.json(content_type=None)
                 except ValueError as err:
