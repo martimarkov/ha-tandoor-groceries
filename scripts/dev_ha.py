@@ -320,7 +320,8 @@ async def status(ha: DevHA, _args: argparse.Namespace) -> None:
     code, state = await ha.rest("GET", f"/api/states/{ENTITY}")
     print(f"{ENTITY}: {state['state'] if code == 200 else f'missing (HTTP {code})'}")
     (http,) = await ha.ws({"type": "http/config"})
-    print(f"HTTP: {http}")
+    active = http[http["active_config_type"]]
+    print(f"HTTP: {active.get('server_host', 'all interfaces')}:{active['server_port']}")
 
 
 async def items(ha: DevHA, _args: argparse.Namespace) -> None:
