@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
-from homeassistant.config_entries import SOURCE_USER
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_TOKEN, CONF_SCAN_INTERVAL, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
-from pytest_homeassistant.common import MockConfigEntry
+from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.tandoor_groceries.config_flow import unique_id_for
@@ -419,3 +422,87 @@ async def test_options_poll_interval_out_of_range(
         await hass.config_entries.options.async_configure(
             result["flow_id"], {CONF_SCAN_INTERVAL: seconds}
         )
+
+
+# -- Tandoor's own Home Assistant connector (checked after setup, then hourly) -------------------
+
+HA_CONNECTOR = {
+    "id": 1,
+    "name": "Home Assistant",
+    "type": "HomeAssistant",
+    "url": "http://homeassistant.local:8123/",
+    "todo_entity": "todo.shopping_list",
+    "enabled": True,
+    "on_shopping_list_entry_created_enabled": True,
+    "on_shopping_list_entry_updated_enabled": False,
+    "on_shopping_list_entry_deleted_enabled": True,
+    "supports_description_field": True,
+    "created_by": 1,
+}
+
+
+async def set_up_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def connector_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, f"connector_enabled_{entry.entry_id}")
+
+
+async def test_connector_403_does_not_start_reauth(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    """Non-admins get 403 from /api/connector-config/, as a bad token does: "can't tell"."""
+    tandoor.status["/api/connector-config/"] = 403
+
+    await set_up_entry(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.config_entries.flow.async_progress() == []
+    assert connector_issue(hass, config_entry) is None
+
+
+async def test_enabled_connector_raises_a_notice_until_turned_off(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    tandoor.connectors = [HA_CONNECTOR]
+
+    await set_up_entry(hass, config_entry)
+
+    issue = connector_issue(hass, config_entry)
+    assert issue is not None
+    assert issue.translation_key == "connector_enabled"
+    assert issue.translation_placeholders == {"name": "Home Assistant"}
+    assert issue.is_fixable is False
+
+    # Turned off in Tandoor: the next hourly check clears it.
+    tandoor.connectors = [HA_CONNECTOR | {"enabled": False}]
+    freezer.tick(timedelta(hours=1, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert connector_issue(hass, config_entry) is None
+
+
+async def test_connector_check_keeps_the_notice_when_it_cannot_tell(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    tandoor.connectors = [HA_CONNECTOR]
+    await set_up_entry(hass, config_entry)
+    assert connector_issue(hass, config_entry) is not None
+
+    tandoor.status["/api/connector-config/"] = 403
+    freezer.tick(timedelta(hours=1, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert connector_issue(hass, config_entry) is not None
+    assert hass.config_entries.flow.async_progress() == []

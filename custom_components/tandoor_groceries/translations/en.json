@@ -61,5 +61,26 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "Tandoor refused the token."
+    },
+    "cannot_connect": {
+      "message": "Can't reach Tandoor: {error}"
+    },
+    "update_failed": {
+      "message": "Reading Tandoor failed: {error}"
+    }
+  },
+  "issues": {
+    "connector_enabled": {
+      "title": "Turn off Tandoor's Home Assistant connector",
+      "description": "Tandoor's own Home Assistant connector \"{name}\" is turned on. It copies shopping-list changes into a Home Assistant to-do list one way; together with this integration it can add the same items over and over. In Tandoor, go to Space settings → Connectors and turn it off or delete it. This notice goes away at the next hourly check."
+    },
+    "shopping_list_full": {
+      "title": "Tandoor's shopping list is full",
+      "description": "Tandoor returns at most 1000 shopping-list entries, and the list has reached that. Lines past the first 1000 don't show in Home Assistant. Tick or delete old lines in Tandoor."
+    }
   }
 }

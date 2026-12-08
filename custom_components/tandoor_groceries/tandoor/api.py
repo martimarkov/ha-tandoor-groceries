@@ -20,6 +20,8 @@ from yarl import URL
 
 from ..const import PAGE_SIZE, REQUEST_TIMEOUT
 from .models import (
+    AccessToken,
+    ConnectorConfig,
     Location,
     PantryEntry,
     ShoppingEntries,
@@ -142,6 +144,26 @@ class TandoorClient:
         """Read every unit in the space."""
         results, _, _ = await self._get_all("api/unit/")
         return [Unit.from_api(item) for item in results]
+
+    async def get_access_tokens(self) -> list[AccessToken]:
+        """Read the token user's API tokens: expiry and scope, and only the last 4 characters.
+
+        Tandoor lists this endpoint without paging.
+        """
+        data = await self._get_json(self._url("api/access-token/"))
+        if isinstance(data, dict) and "results" in data:
+            data = data["results"]
+        if not isinstance(data, list):
+            raise TandoorError("Tandoor's access-token reply is not a list")
+        return [AccessToken.from_api(_expect_dict(item)) for item in data]
+
+    async def get_connector_configs(self) -> list[ConnectorConfig]:
+        """Read Tandoor's connectors.
+
+        Only space admins may: anyone else gets 403, which here says nothing about the token.
+        """
+        results, _, _ = await self._get_all("api/connector-config/")
+        return [ConnectorConfig.from_api(item) for item in results]
 
     # -- plumbing ---------------------------------------------------------------------------
 

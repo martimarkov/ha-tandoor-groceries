@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "tandoor_groceries"
@@ -20,6 +21,20 @@ CONF_USERNAME: Final = "username"
 DEFAULT_SCAN_INTERVAL: Final = 60
 MIN_SCAN_INTERVAL: Final = 30
 MAX_SCAN_INTERVAL: Final = 300
+
+# Polling (PLAN.md 3.3). Every FULL_READ_EVERY-th shopping-list read is a full read, which
+# catches deleted entries; the others ask only for entries changed since the cursor: Tandoor's
+# own clock at the previous read, minus CURSOR_MARGIN.
+FULL_READ_EVERY: Final = 10
+CURSOR_MARGIN: Final = timedelta(seconds=2)
+PANTRY_INTERVAL: Final = timedelta(minutes=5)
+LOCATIONS_INTERVAL: Final = timedelta(hours=1)
+TOKEN_INTERVAL: Final = timedelta(days=1)
+CONNECTOR_CHECK_INTERVAL: Final = timedelta(hours=1)
+
+# Repair issues (their ids get the config entry id appended).
+ISSUE_CONNECTOR: Final = "connector_enabled"
+ISSUE_LIST_FULL: Final = "shopping_list_full"
 
 # Tandoor's largest page size (DefaultPagination.max_page_size in Tandoor 2.7.9).
 PAGE_SIZE: Final = 200

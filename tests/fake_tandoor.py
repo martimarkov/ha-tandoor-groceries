@@ -54,6 +54,8 @@ class FakeTandoor:
             }
         ]
         self.connectors: list[dict[str, Any]] = []
+        # The shopping list's reported count, if not the number of entries (e.g. Tandoor's cap).
+        self.shopping_count: int | None = None
         # Per path: answer with this HTTP status instead (e.g. 403), or raise this exception.
         self.status: dict[str, int] = {}
         self.errors: dict[str, Exception] = {}
@@ -131,6 +133,8 @@ class FakeTandoor:
                         e for e in entries if datetime.fromisoformat(e["updated_at"]) >= cursor
                     ]
                 body = self._page(entries)
+                if self.shopping_count is not None:
+                    body["count"] = self.shopping_count
             case _:
                 return AiohttpClientMockResponse(
                     method, url, status=HTTPStatus.NOT_FOUND, json={"detail": "Not found."}

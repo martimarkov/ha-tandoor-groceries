@@ -1,0 +1,261 @@
+"""Reading Tandoor on timers (PLAN.md 3.3). Tandoor has no webhooks, so everything is polled.
+
+- ``ShoppingCoordinator``, every 60 s (the poll-interval option): the first read and every
+  10th read after it read the whole list (all pages, 200 a page) and replace the cache, which is
+  how deleted entries disappear. The reads in between ask only for entries changed since the
+  cursor (``updated_after``) and merge them in. The cursor is the server ``timestamp`` of the
+  previous reply minus 2 s, so Tandoor's own clock is used and no change falls into a gap.
+- ``PantryCoordinator``, every 5 minutes: the Pantry entries; the Pantry places once an hour.
+  Only our household's places and their entries are kept (Tandoor filters by space only).
+- ``TokenCoordinator``, daily: the token user's API tokens; ours is found by its last 4
+  characters, for its expiry date. Nothing shows it yet (the expiry sensor and notice are
+  milestone A4), so for now it reads once at startup and shows in the diagnostics.
+
+A 401 or 403 from the shopping list means the token was refused: that raises
+ConfigEntryAuthFailed, and Home Assistant asks for a new token. The Pantry and token reads never
+start reauth themselves: a 403 there can also mean missing rights, and a bad token shows up on
+the shopping list within one poll anyway.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_SCAN_INTERVAL
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CURSOR_MARGIN,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    FULL_READ_EVERY,
+    LOCATIONS_INTERVAL,
+    LOGGER,
+    PANTRY_INTERVAL,
+    TOKEN_INTERVAL,
+)
+from .issues import set_list_full
+from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
+from .tandoor.models import AccessToken, Location, PantryEntry, ShoppingEntry, UserSpace
+
+
+@dataclass
+class TandoorData:
+    """What a set-up config entry holds (``entry.runtime_data``)."""
+
+    client: TandoorClient
+    user: UserSpace
+    shopping: ShoppingCoordinator
+    pantry: PantryCoordinator
+    token: TokenCoordinator
+
+
+type TandoorConfigEntry = ConfigEntry[TandoorData]
+
+
+def _update_failed(err: TandoorError) -> UpdateFailed:
+    return UpdateFailed(
+        translation_domain=DOMAIN,
+        translation_key="update_failed",
+        translation_placeholders={"error": str(err)},
+    )
+
+
+# -- shopping list ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ShoppingData:
+    """The shopping list as Home Assistant knows it after a read.
+
+    Equal when the entries are: a read that changed nothing doesn't update the entities.
+    """
+
+    entries: tuple[ShoppingEntry, ...]
+    """Every entry we know of, by id."""
+    capped: bool = False
+    """Tandoor's 1000-entry limit was reached at the last full read."""
+    timestamp: datetime | None = field(default=None, compare=False)
+    """Tandoor's clock at the last read."""
+    full_read: bool = field(default=True, compare=False)
+    """Whether the last read was a full read."""
+
+
+class ShoppingCoordinator(DataUpdateCoordinator[ShoppingData]):
+    """Reads the shopping list: incrementally, and in full every 10th time."""
+
+    config_entry: TandoorConfigEntry
+
+    def __init__(
+        self, hass: HomeAssistant, entry: TandoorConfigEntry, client: TandoorClient
+    ) -> None:
+        """Poll at the interval set in the options (60 s unless changed)."""
+        seconds = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name="Tandoor shopping list",
+            update_interval=timedelta(seconds=seconds),
+            always_update=False,
+        )
+        self.client = client
+        self._entries: dict[int, ShoppingEntry] = {}
+        self.cursor: datetime | None = None
+        """Where the next incremental read starts; None means the next read is a full one."""
+        self.reads_since_full = 0
+        self.full_reads = 0
+        self.incremental_reads = 0
+        self._capped = False
+
+    @property
+    def next_read_is_full(self) -> bool:
+        """Whether the next read reads the whole list."""
+        return self.cursor is None or self.reads_since_full + 1 >= FULL_READ_EVERY
+
+    async def _async_update_data(self) -> ShoppingData:
+        full = self.next_read_is_full
+        try:
+            result = await self.client.get_shopping_entries(
+                updated_after=None if full else self.cursor
+            )
+        except TandoorAuthError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except TandoorError as err:
+            raise _update_failed(err) from err
+
+        if full:
+            self._entries = {entry.id: entry for entry in result.entries}
+            self.reads_since_full = 0
+            self.full_reads += 1
+            self._capped = result.capped
+            set_list_full(self.hass, self.config_entry, result.capped)
+        else:
+            self._entries.update((entry.id, entry) for entry in result.entries)
+            self.reads_since_full += 1
+            self.incremental_reads += 1
+
+        self.cursor = result.timestamp - CURSOR_MARGIN if result.timestamp else None
+        LOGGER.debug(
+            "%s read: %d entries back, %d known, next cursor %s",
+            "Full" if full else "Incremental",
+            len(result.entries),
+            len(self._entries),
+            self.cursor,
+        )
+        return ShoppingData(
+            entries=tuple(self._entries[key] for key in sorted(self._entries)),
+            capped=self._capped,
+            timestamp=result.timestamp,
+            full_read=full,
+        )
+
+
+# -- Pantry -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PantryData:
+    """Our household's Pantry: its places, and the entries in them with an amount above 0."""
+
+    household_id: int | None
+    locations: tuple[Location, ...]
+    entries: tuple[PantryEntry, ...]
+
+
+class PantryCoordinator(DataUpdateCoordinator[PantryData]):
+    """Reads the Pantry every 5 minutes and its places every hour, keeping our household's."""
+
+    config_entry: TandoorConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: TandoorConfigEntry,
+        client: TandoorClient,
+        household_id: int | None,
+    ) -> None:
+        """Keep only places, and entries in places, of ``household_id``."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name="Tandoor Pantry",
+            update_interval=PANTRY_INTERVAL,
+            always_update=False,
+        )
+        self.client = client
+        self.household_id = household_id
+        self._locations: tuple[Location, ...] = ()
+        self._locations_read_at: datetime | None = None
+
+    async def _async_update_data(self) -> PantryData:
+        now = dt_util.utcnow()
+        try:
+            read_at = self._locations_read_at
+            if read_at is None or now - read_at >= LOCATIONS_INTERVAL:
+                locations = await self.client.get_inventory_locations()
+                self._locations = tuple(
+                    loc for loc in locations if loc.household_id == self.household_id
+                )
+                self._locations_read_at = now
+            entries = await self.client.get_inventory_entries()
+        except TandoorError as err:
+            # Includes 401/403: see the module docstring.
+            raise _update_failed(err) from err
+
+        return PantryData(
+            household_id=self.household_id,
+            locations=self._locations,
+            entries=tuple(
+                item for item in entries if item.location.household_id == self.household_id
+            ),
+        )
+
+
+# -- token expiry -----------------------------------------------------------------------------
+
+
+class TokenCoordinator(DataUpdateCoordinator[AccessToken | None]):
+    """Finds our token in the token user's list, for its expiry date. None if it isn't there."""
+
+    config_entry: TandoorConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: TandoorConfigEntry,
+        client: TandoorClient,
+        token_last4: str,
+    ) -> None:
+        """Look for the token ending in ``token_last4``."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name="Tandoor token",
+            update_interval=TOKEN_INTERVAL,
+            always_update=False,
+        )
+        self.client = client
+        self._last4 = token_last4
+
+    async def _async_update_data(self) -> AccessToken | None:
+        try:
+            tokens = await self.client.get_access_tokens()
+        except TandoorError as err:
+            raise _update_failed(err) from err
+        ours = [token for token in tokens if token.last4 == self._last4]
+        if not ours:
+            LOGGER.debug("Our token isn't among the %d tokens Tandoor lists", len(tokens))
+            return None
+        # Two tokens ending in the same 4 characters: take the one expiring first, so a warning
+        # comes too early rather than too late.
+        return min(ours, key=lambda t: t.expires or datetime.max.replace(tzinfo=dt_util.UTC))

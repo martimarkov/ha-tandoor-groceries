@@ -8,7 +8,8 @@ Each ``from_api`` reads one object as Tandoor's serializers write it (cookbook/s
   inventory_location is InventoryLocationSerializer);
 - ``Location``: InventoryLocationSerializer (household nested, plus household_id);
 - ``Unit``: UnitSerializer; ``Food``: the fields shared by the food serializers;
-- ``UserPreference``: UserPreferenceSerializer; ``UserSpace``: UserSpaceSerializer.
+- ``UserPreference``: UserPreferenceSerializer; ``UserSpace``: UserSpaceSerializer;
+- ``AccessToken``: AccessTokenSerializer; ``ConnectorConfig``: ConnectorConfigSerializer.
 
 Amounts become floats. Tandoor sends shopping amounts as numbers and, depending on its settings,
 may send other decimals as strings, so both are accepted.
@@ -253,6 +254,60 @@ class UserPreference:
             shopping_recent_days=int(data.get("shopping_recent_days", 7)),
             mealplan_autoexclude_onhand=bool(data.get("mealplan_autoexclude_onhand", True)),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class AccessToken:
+    """One of the token user's API tokens, as ``GET /api/access-token/`` lists it.
+
+    Only the last 4 characters are kept. Tandoor masks the rest, except while a token is less
+    than 15 seconds old (AccessTokenSerializer.get_token compares ``timedelta.seconds``, which
+    ignores days, so that window comes back once a day); the full value is never stored here.
+    """
+
+    id: int
+    last4: str
+    scope: str
+    expires: datetime | None
+    created: datetime | None
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> AccessToken:
+        """Read an AccessTokenSerializer object, keeping only the token's last 4 characters."""
+        return cls(
+            id=data["id"],
+            last4=str(data.get("token") or "")[-4:],
+            scope=data.get("scope") or "",
+            expires=_datetime(data.get("expires")),
+            created=_datetime(data.get("created")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorConfig:
+    """A Tandoor connector (Space settings → Connectors), such as its Home Assistant one."""
+
+    id: int
+    name: str
+    type: str
+    enabled: bool
+    todo_entity: str | None = None
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> ConnectorConfig:
+        """Read a ConnectorConfigSerializer object (its token is write-only, so never sent)."""
+        return cls(
+            id=data["id"],
+            name=data.get("name") or "",
+            type=data.get("type") or "",
+            enabled=bool(data.get("enabled", True)),
+            todo_entity=data.get("todo_entity"),
+        )
+
+    @property
+    def is_home_assistant(self) -> bool:
+        """Whether this is Tandoor's Home Assistant connector (the only kind in 2.7.9)."""
+        return self.type.casefold() == "homeassistant"
 
 
 @dataclass(frozen=True, slots=True)
