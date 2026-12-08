@@ -14,8 +14,9 @@
   units once an hour (units are for reading typed items such as "500 g flour"). Only our
   household's places and their entries are kept (Tandoor filters by space only).
 - ``TokenCoordinator``, daily: the token user's API tokens; ours is found by its last 4
-  characters, for its expiry date. Nothing shows it yet (the expiry sensor and notice are
-  milestone A4), so for now it reads once at startup and shows in the diagnostics.
+  characters, for its expiry date and scope. A scope without ``write`` raises the notice
+  "The Tandoor token can only read" and the to-do list then offers no changes; a scope with it
+  clears the notice. (The expiry sensor and its notice are milestone A4.)
 
 A 401 or 403 from the shopping list means the token was refused: that raises
 ConfigEntryAuthFailed, and Home Assistant asks for a new token. The Pantry and token reads never
@@ -46,7 +47,7 @@ from .const import (
     SHOPPING_LIST_CAP,
     TOKEN_INTERVAL,
 )
-from .issues import set_list_full
+from .issues import set_list_full, set_token_read_only
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .tandoor.models import (
     AccessToken,
@@ -327,4 +328,7 @@ class TokenCoordinator(DataUpdateCoordinator[AccessToken | None]):
             return None
         # Two tokens ending in the same 4 characters: take the one expiring first, so a warning
         # comes too early rather than too late.
-        return min(ours, key=lambda t: t.expires or datetime.max.replace(tzinfo=dt_util.UTC))
+        token = min(ours, key=lambda t: t.expires or datetime.max.replace(tzinfo=dt_util.UTC))
+        # Read-only only if every token that could be ours is (it can't tell them apart).
+        set_token_read_only(self.hass, self.config_entry, not any(t.can_write for t in ours))
+        return token

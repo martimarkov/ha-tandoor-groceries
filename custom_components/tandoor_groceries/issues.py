@@ -72,6 +72,28 @@ async def async_check_connector(
     return True
 
 
+async def async_check_add_onhand(
+    hass: HomeAssistant, entry: ConfigEntry, client: TandoorClient
+) -> bool | None:
+    """Raise or clear "Turn off 'add to on hand when ticked' in Tandoor" (hourly; PLAN.md 3.6).
+
+    Returns the setting, or None when Tandoor wouldn't say (the notice is then left as it is).
+    """
+    try:
+        preference = await client.get_user_preference()
+    except TandoorError as err:
+        LOGGER.debug("Couldn't read Tandoor's shopping settings: %s", err)
+        return None
+    if preference.shopping_add_onhand:
+        LOGGER.warning(
+            "Tandoor's \"add to on hand when ticked\" is on for %s: Home Assistant won't change "
+            "the shopping list until it is off",
+            preference.username,
+        )
+    set_add_onhand(hass, entry, preference.shopping_add_onhand)
+    return preference.shopping_add_onhand
+
+
 def set_list_full(hass: HomeAssistant, entry: ConfigEntry, full: bool) -> None:
     """Raise or clear "Tandoor's shopping list is full" (Tandoor returns 1000 entries at most)."""
     issue_id = _issue_id(ISSUE_LIST_FULL, entry)

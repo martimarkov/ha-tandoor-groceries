@@ -8,12 +8,17 @@ Setup asks for Tandoor's address and an API token, then checks, in this order:
    Tandoor clears a food's "on hand" whenever an entry is changed without ``checked: true``.
 3. ``GET /api/inventory-location/``: that the user may read the Pantry. The token already worked
    in step 1, so a 403 here means the user lacks rights, not a bad token.
+4. ``GET /api/access-token/``: that the token may write. Ours is found by its last 4
+   characters; a scope without ``write`` stops setup ("Make a read and write token"). Tandoor
+   refuses writes from such a token with the same 403 a revoked one gets. If the token can't be
+   found, the check passes.
 
 The unique id is ``<host>-<user id>`` (the port is added when it isn't the scheme's default). It
 stays the same when the address changes through Reconfigure, so entity ids never change.
 
-Reauth asks for a new token only; Reconfigure for a new address only. Both refuse a token that
-belongs to a different Tandoor user ("wrong_account").
+Reauth asks for a new token only; Reconfigure for a new address only. Both run the same checks,
+and a token that belongs to a different Tandoor user shows "wrong_account" on the form, which
+stays open for another try.
 """
 
 from __future__ import annotations
@@ -99,11 +104,18 @@ def unique_id_for(url: str, user_id: int) -> str:
     return f"{URL(url).host_port_subcomponent}-{user_id}"
 
 
-async def check_tandoor(hass: HomeAssistant, url: str, token: str) -> TandoorAccount:
-    """Run the setup checks against Tandoor; raise CheckFailed with the form error key."""
+async def check_tandoor(
+    hass: HomeAssistant, url: str, token: str, user_id: int | None = None
+) -> TandoorAccount:
+    """Run the setup checks against Tandoor; raise CheckFailed with the form error key.
+
+    With ``user_id`` (reauth and reconfigure), the token must belong to that Tandoor user.
+    """
     client = TandoorClient(async_get_clientsession(hass), url, token)
     try:
         space = await client.get_user_space()
+        if user_id is not None and space.user_id != user_id:
+            raise CheckFailed("wrong_account")
         preference = await client.get_user_preference()
     except TandoorAuthError as err:
         raise CheckFailed("invalid_auth") from err
@@ -128,6 +140,9 @@ async def check_tandoor(hass: HomeAssistant, url: str, token: str) -> TandoorAcc
     except TandoorError as err:
         raise CheckFailed("not_tandoor") from err
 
+    if not await _token_can_write(client, token):
+        raise CheckFailed("token_read_only")
+
     return TandoorAccount(
         user_id=space.user_id,
         username=space.username,
@@ -136,12 +151,27 @@ async def check_tandoor(hass: HomeAssistant, url: str, token: str) -> TandoorAcc
     )
 
 
+async def _token_can_write(client: TandoorClient, token: str) -> bool:
+    """Whether the token's scope has ``write``; True when Tandoor won't say or doesn't list it."""
+    try:
+        tokens = await client.get_access_tokens()
+    except TandoorError as err:
+        LOGGER.debug("Couldn't read the token's scope: %s", err)
+        return True
+    ours = [listed for listed in tokens if listed.last4 == token[-4:]]
+    return not ours or any(listed.can_write for listed in ours)
+
+
 async def _checked(
-    hass: HomeAssistant, url: str, token: str, errors: dict[str, str]
+    hass: HomeAssistant,
+    url: str,
+    token: str,
+    errors: dict[str, str],
+    user_id: int | None = None,
 ) -> TandoorAccount | None:
     """Run the checks, putting any failure into ``errors``; unexpected errors become "unknown"."""
     try:
-        return await check_tandoor(hass, url, token)
+        return await check_tandoor(hass, url, token, user_id)
     except CheckFailed as err:
         errors["base"] = err.error
     except Exception:  # noqa: BLE001  (any surprise becomes "unknown" on the form)
@@ -212,10 +242,10 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             token = user_input[CONF_API_TOKEN].strip()
-            account = await _checked(self.hass, entry.data[CONF_URL], token, errors)
+            account = await _checked(
+                self.hass, entry.data[CONF_URL], token, errors, entry.data[CONF_USER_ID]
+            )
             if account is not None:
-                if account.user_id != entry.data[CONF_USER_ID]:
-                    return self.async_abort(reason="wrong_account")
                 return self.async_update_reload_and_abort(
                     entry,
                     data_updates={CONF_API_TOKEN: token, CONF_USERNAME: account.username},
@@ -245,10 +275,10 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
             except CheckFailed as err:
                 errors["base"] = err.error
             else:
-                account = await _checked(self.hass, url, entry.data[CONF_API_TOKEN], errors)
+                account = await _checked(
+                    self.hass, url, entry.data[CONF_API_TOKEN], errors, entry.data[CONF_USER_ID]
+                )
                 if account is not None:
-                    if account.user_id != entry.data[CONF_USER_ID]:
-                        return self.async_abort(reason="wrong_account")
                     return self.async_update_reload_and_abort(
                         entry, data_updates={CONF_URL: url}
                     )

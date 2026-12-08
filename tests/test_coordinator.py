@@ -85,6 +85,7 @@ async def test_setup_reads_list_pantry_and_token(
         "/api/inventory-entry/",
         "/api/access-token/",
         "/api/connector-config/",
+        "/api/user-preference/",
     ]
     for _, _, _, headers in aioclient_mock.mock_calls:
         assert headers["Authorization"] == f"Bearer {TOKEN}"
@@ -482,20 +483,63 @@ async def test_token_failure_does_not_block_setup(
     assert reauth_flows(hass) == []
 
 
-async def test_hourly_timer_does_not_poll_the_token_list(
+async def test_token_list_is_read_daily(
     hass: HomeAssistant,
     tandoor: FakeTandoor,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Nothing listens to the token yet (the expiry sensor is A4), so it is read at setup only."""
     await set_up(hass, config_entry)
     aioclient_mock.mock_calls.clear()
 
     freezer.tick(timedelta(hours=1, seconds=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-
     assert requests(aioclient_mock, "/api/access-token/") == []
     assert len(requests(aioclient_mock, "/api/connector-config/")) == 1
+
+    freezer.tick(timedelta(days=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(requests(aioclient_mock, "/api/access-token/")) == 1
+
+
+def read_only_notice(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, f"token_read_only_{entry.entry_id}")
+
+
+async def test_read_only_token_raises_a_notice_until_replaced(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    tandoor.tokens[0]["scope"] = "read"
+    data = await set_up(hass, config_entry)
+
+    issue = read_only_notice(hass, config_entry)
+    assert issue is not None
+    assert issue.translation_key == "token_read_only"
+    assert data.token.data is not None
+    assert data.token.data.can_write is False
+
+    tandoor.tokens[0]["scope"] = "read write"
+    freezer.tick(timedelta(days=1, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert read_only_notice(hass, config_entry) is None
+
+
+async def test_token_not_listed_leaves_the_notice_as_it_is(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    tandoor.tokens[0]["scope"] = "read"
+    data = await set_up(hass, config_entry)
+    assert read_only_notice(hass, config_entry) is not None
+
+    tandoor.tokens[0]["token"] = "tda_************_******_***********abcd"
+    await data.token.async_refresh()
+
+    assert read_only_notice(hass, config_entry) is not None

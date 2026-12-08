@@ -4,9 +4,11 @@ Setting up a config entry:
 
 1. reads the token user's active space (who, which household). A refused token (401/403)
    starts reauth; an unreachable Tandoor makes Home Assistant retry later;
-2. reads the shopping list in full, the Pantry, and our token's expiry (coordinator.py);
+2. reads the shopping list in full, the Pantry, and our token's expiry and scope
+   (coordinator.py); the token is read again daily, raising a notice if it can only read;
 3. sets up the platforms;
-4. checks for Tandoor's own Home Assistant connector now and every hour (issues.py).
+4. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
+   Assistant connector, and for the user's "add to on hand when ticked" setting.
 """
 
 from __future__ import annotations
@@ -14,12 +16,12 @@ from __future__ import annotations
 from datetime import datetime
 
 from homeassistant.const import CONF_API_TOKEN, CONF_URL, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import CONNECTOR_CHECK_INTERVAL, DOMAIN, LOGGER
+from .const import DOMAIN, HOURLY_CHECKS_INTERVAL, LOGGER
 from .coordinator import (
     PantryCoordinator,
     ShoppingCoordinator,
@@ -27,7 +29,7 @@ from .coordinator import (
     TandoorData,
     TokenCoordinator,
 )
-from .issues import async_check_connector
+from .issues import async_check_add_onhand, async_check_connector
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 
 PLATFORMS: list[Platform] = [Platform.TODO]
@@ -73,15 +75,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    async def check_connector(_now: datetime | None = None) -> None:
-        await async_check_connector(hass, entry, client)
+    # Home Assistant's pollers poll only while something listens. The to-do list listens to the
+    # token (for its scope), but not while it is disabled; the daily read raises or clears the
+    # "token can only read" notice either way.
+    @callback
+    def token_read() -> None:
+        """Nothing to do here: the token coordinator updates the notice itself."""
 
-    entry.async_create_background_task(
-        hass, check_connector(), "tandoor_groceries connector check"
-    )
+    entry.async_on_unload(token_coordinator.async_add_listener(token_read))
+
+    async def hourly_checks(_now: datetime | None = None) -> None:
+        await async_check_connector(hass, entry, client)
+        await async_check_add_onhand(hass, entry, client)
+
+    entry.async_create_background_task(hass, hourly_checks(), "tandoor_groceries checks")
     entry.async_on_unload(
         async_track_time_interval(
-            hass, check_connector, CONNECTOR_CHECK_INTERVAL, cancel_on_shutdown=True
+            hass, hourly_checks, HOURLY_CHECKS_INTERVAL, cancel_on_shutdown=True
         )
     )
 

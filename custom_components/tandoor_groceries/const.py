@@ -30,7 +30,8 @@ CURSOR_MARGIN: Final = timedelta(seconds=2)
 PANTRY_INTERVAL: Final = timedelta(minutes=5)
 LOCATIONS_INTERVAL: Final = timedelta(hours=1)
 TOKEN_INTERVAL: Final = timedelta(days=1)
-CONNECTOR_CHECK_INTERVAL: Final = timedelta(hours=1)
+# Tandoor's own Home Assistant connector, and the user's "add to on hand when ticked" setting.
+HOURLY_CHECKS_INTERVAL: Final = timedelta(hours=1)
 
 # Repair issues (their ids get the config entry id appended).
 ISSUE_CONNECTOR: Final = "connector_enabled"

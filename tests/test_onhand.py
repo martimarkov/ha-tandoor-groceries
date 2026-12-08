@@ -3,11 +3,13 @@
 - Every PATCH carries ``checked``: Tandoor treats a missing one as false, which clears
   ``completed_at`` and, with the user's ``shopping_add_onhand`` on, the food's on hand too.
 - Nothing is ever sent to ``/api/food/``: on hand changes only through A4's "We have it".
-- With ``shopping_add_onhand`` on, Home Assistant refuses every change and raises a notice.
+- With ``shopping_add_onhand`` on, Home Assistant refuses every change and raises a notice;
+  the setting is also checked at setup and every hour, which raises and clears the notice.
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -16,7 +18,7 @@ from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.tandoor_groceries.const import DOMAIN
@@ -113,3 +115,53 @@ async def test_add_onhand_on_refuses_every_change_and_raises_a_notice(
     tandoor.preference[0]["shopping_add_onhand"] = False
     await todo(hass, "update_item", item="food-8", status="completed")
     assert onhand_notice(hass, config_entry) is None
+
+
+async def hour_passes(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    freezer.tick(timedelta(hours=1, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_hourly_check_raises_and_clears_the_notice(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await set_up(hass, config_entry)
+    assert onhand_notice(hass, config_entry) is None
+
+    tandoor.preference[0]["shopping_add_onhand"] = True
+    await hour_passes(hass, freezer)
+    assert onhand_notice(hass, config_entry) is not None
+
+    tandoor.preference[0]["shopping_add_onhand"] = False
+    await hour_passes(hass, freezer)
+    assert onhand_notice(hass, config_entry) is None
+
+
+async def test_check_at_setup_raises_the_notice(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    """Turned on in Tandoor while Home Assistant was off: the notice is there from the start."""
+    tandoor.preference[0]["shopping_add_onhand"] = True
+
+    await set_up(hass, config_entry)
+
+    assert onhand_notice(hass, config_entry) is not None
+
+
+async def test_hourly_check_that_cannot_read_keeps_the_notice(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    tandoor.preference[0]["shopping_add_onhand"] = True
+    await set_up(hass, config_entry)
+
+    tandoor.status["/api/user-preference/"] = 500
+    await hour_passes(hass, freezer)
+
+    assert onhand_notice(hass, config_entry) is not None

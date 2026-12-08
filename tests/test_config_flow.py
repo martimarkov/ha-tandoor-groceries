@@ -80,11 +80,12 @@ async def test_user_happy_path(
         CONF_USERNAME: "alex",
     }
     assert result["result"].unique_id == UNIQUE_ID
-    # The three checks of PLAN.md 3.2, in order, and nothing else.
+    # The checks of PLAN.md 3.2 and the token's scope, in order, and nothing else.
     assert paths(aioclient_mock) == [
         "/api/user-space/all_personal/",
         "/api/user-preference/",
         "/api/inventory-location/",
+        "/api/access-token/",
     ]
     assert last_auth(aioclient_mock) == f"Bearer {TOKEN}"
 
@@ -200,6 +201,51 @@ async def test_user_without_pantry_rights(hass: HomeAssistant, tandoor: FakeTand
     assert result["errors"] == {"base": "no_pantry_access"}
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_read_only_token(hass: HomeAssistant, tandoor: FakeTandoor) -> None:
+    """Tandoor refuses writes from a token without "write" in its scope."""
+    tandoor.tokens[0]["scope"] = "read"
+    flow_id = await start_user_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "token_read_only"}
+
+    tandoor.tokens[0]["scope"] = "read write"
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"token": "tda_************_******_***********zzzz"},  # not ours
+        {"status": 403},  # Tandoor won't list the tokens
+    ],
+    ids=["not-listed", "403"],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_token_scope_unknown_passes(
+    hass: HomeAssistant, tandoor: FakeTandoor, change: dict
+) -> None:
+    tandoor.tokens[0]["scope"] = "read"
+    if "token" in change:
+        tandoor.tokens[0]["token"] = change["token"]
+    else:
+        tandoor.status["/api/access-token/"] = change["status"]
+    flow_id = await start_user_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_user_unexpected_error(hass: HomeAssistant, tandoor: FakeTandoor) -> None:
     tandoor.errors["/api/user-preference/"] = RuntimeError("boom")
     flow_id = await start_user_flow(hass)
@@ -269,10 +315,14 @@ async def test_reauth(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_reauth_with_another_users_token(
-    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+async def test_reauth_with_another_users_token_keeps_the_form_open(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     config_entry.add_to_hass(hass)
+    alex = dict(tandoor.user_space[0]["user"])
     tandoor.user_space[0]["user"] |= SAM
     result = await config_entry.start_reauth_flow(hass)
 
@@ -280,8 +330,38 @@ async def test_reauth_with_another_users_token(
         result["flow_id"], {CONF_API_TOKEN: "sams-token"}
     )
 
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "wrong_account"}
+    assert config_entry.data[CONF_API_TOKEN] == TOKEN
+    # Found out from the first check; the others aren't run with someone else's token.
+    assert paths(aioclient_mock) == ["/api/user-space/all_personal/"]
+
+    # The same prompt takes the right token.
+    tandoor.user_space[0]["user"] = alex
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_TOKEN: NEW_TOKEN}
+    )
+    await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "wrong_account"
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data[CONF_API_TOKEN] == NEW_TOKEN
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_refuses_a_read_only_token(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    config_entry.add_to_hass(hass)
+    tandoor.tokens[0]["scope"] = "read"
+    result = await config_entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_TOKEN: NEW_TOKEN}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "token_read_only"}
     assert config_entry.data[CONF_API_TOKEN] == TOKEN
 
 
@@ -369,8 +449,9 @@ async def test_reconfigure_to_another_users_tandoor(
         result["flow_id"], {CONF_URL: LAN_URL}
     )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "wrong_account"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "wrong_account"}
     assert config_entry.data[CONF_URL] == BASE_URL
 
 

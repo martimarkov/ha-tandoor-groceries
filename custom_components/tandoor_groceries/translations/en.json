@@ -42,11 +42,12 @@
       "add_onhand_on": "Turn off \"add to on hand when ticked\" in Tandoor's shopping settings, then try again. With it on, Tandoor clears a food's \"on hand\" whenever a line is changed.",
       "no_household": "This Tandoor user isn't in a household. Add them to one in Tandoor's space settings.",
       "no_pantry_access": "This Tandoor user may not read the Pantry. They need at least the \"user\" role in the space.",
-      "unknown": "Unexpected error. The Home Assistant log has the details."
+      "unknown": "Unexpected error. The Home Assistant log has the details.",
+      "wrong_account": "That token belongs to a different Tandoor user. Use a token for the same user this was set up with.",
+      "token_read_only": "This token can only read. Make a read and write token in Tandoor (Settings → API) and use that."
     },
     "abort": {
-      "already_configured": "This Tandoor user is already set up.",
-      "wrong_account": "That token belongs to a different Tandoor user. Use a token for the user this was set up with."
+      "already_configured": "This Tandoor user is already set up."
     }
   },
   "options": {
