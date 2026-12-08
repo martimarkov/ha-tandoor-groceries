@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -17,6 +18,7 @@ from yarl import URL
 
 from custom_components.tandoor_groceries.const import DOMAIN
 from custom_components.tandoor_groceries.coordinator import TandoorData
+from custom_components.tandoor_groceries.tandoor.api import TandoorError
 
 from .fake_tandoor import FakeTandoor
 from .helpers import TOKEN
@@ -36,6 +38,15 @@ async def set_up(hass: HomeAssistant, entry: MockConfigEntry) -> TandoorData:
 
 def requests(mock: AiohttpClientMocker, path: str | None = None) -> list[URL]:
     return [url for _, url, _, _ in mock.mock_calls if path is None or url.path == path]
+
+
+def list_reads(mock: AiohttpClientMocker) -> list[URL]:
+    """Reads of the shopping list itself, leaving out the count check (page_size=1)."""
+    return [url for url in requests(mock, SHOPPING) if url.query.get("page_size") != "1"]
+
+
+def count_checks(mock: AiohttpClientMocker) -> list[URL]:
+    return [url for url in requests(mock, SHOPPING) if url.query.get("page_size") == "1"]
 
 
 def reauth_flows(hass: HomeAssistant) -> list[dict]:
@@ -70,6 +81,7 @@ async def test_setup_reads_list_pantry_and_token(
         "/api/user-space/all_personal/",
         SHOPPING,
         "/api/inventory-location/",
+        "/api/unit/",
         "/api/inventory-entry/",
         "/api/access-token/",
         "/api/connector-config/",
@@ -156,7 +168,7 @@ async def test_incremental_cursor_is_the_server_timestamp_minus_2_seconds(
     aioclient_mock.mock_calls.clear()
     await data.shopping.async_refresh()
 
-    (url,) = requests(aioclient_mock, SHOPPING)
+    (url,) = list_reads(aioclient_mock)
     assert datetime.fromisoformat(url.query["updated_after"]) == RECORDED_AT - timedelta(
         seconds=2
     )
@@ -166,7 +178,7 @@ async def test_incremental_cursor_is_the_server_timestamp_minus_2_seconds(
     aioclient_mock.mock_calls.clear()
     await data.shopping.async_refresh()
 
-    (url,) = requests(aioclient_mock, SHOPPING)
+    (url,) = list_reads(aioclient_mock)
     assert url.query["updated_after"] == "2026-12-08T19:29:58+00:00"
 
 
@@ -189,37 +201,128 @@ async def test_incremental_read_merges_changes(
     assert entries[2000].food.name == "zz-milk"
 
 
-async def test_every_tenth_read_is_full_and_drops_deleted_entries(
+async def test_every_tenth_read_is_full(
     hass: HomeAssistant,
     tandoor: FakeTandoor,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """A meal plan deleted in Tandoor takes its entries with it; only a full read sees that."""
     data = await set_up(hass, config_entry)
-    chilli = {
-        e["id"]
-        for e in tandoor.shopping
-        if (e["list_recipe_data"] or {}).get("meal_plan_data", {}).get("recipe_name")
-        == "Chilli con Carne"
-    }
-    assert len(chilli) == 5
-    tandoor.shopping = [e for e in tandoor.shopping if e["id"] not in chilli]
     aioclient_mock.mock_calls.clear()
 
     for _ in range(9):
         await data.shopping.async_refresh()
         assert data.shopping.data.full_read is False
-        assert chilli <= {e.id for e in data.shopping.data.entries}  # still shown
+    await data.shopping.async_refresh()
+
+    assert data.shopping.data.full_read is True
+    assert ["updated_after" in url.query for url in list_reads(aioclient_mock)] == (
+        [True] * 9 + [False]
+    )
+    # Each incremental read is followed by the count check; the full read isn't.
+    assert len(count_checks(aioclient_mock)) == 9
+    assert (data.shopping.full_reads, data.shopping.incremental_reads) == (2, 9)
+    assert data.shopping.count_mismatches == 0
+
+
+def chilli_ids(tandoor: FakeTandoor) -> set[int]:
+    return {
+        e["id"]
+        for e in tandoor.shopping
+        if (e["list_recipe_data"] or {}).get("meal_plan_data", {}).get("recipe_name")
+        == "Chilli con Carne"
+    }
+
+
+async def test_count_mismatch_reads_everything_at_once(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """A meal plan deleted in Tandoor takes its entries with it: gone within one poll."""
+    data = await set_up(hass, config_entry)
+    chilli = chilli_ids(tandoor)
+    assert len(chilli) == 5
+    tandoor.shopping = [e for e in tandoor.shopping if e["id"] not in chilli]
+    aioclient_mock.mock_calls.clear()
 
     await data.shopping.async_refresh()
 
     assert data.shopping.data.full_read is True
     assert not chilli & {e.id for e in data.shopping.data.entries}
     assert len(data.shopping.data.entries) == 8
-    shopping_reads = requests(aioclient_mock, SHOPPING)
-    assert ["updated_after" in url.query for url in shopping_reads] == [True] * 9 + [False]
-    assert (data.shopping.full_reads, data.shopping.incremental_reads) == (2, 9)
+    reads = requests(aioclient_mock, SHOPPING)
+    assert [("updated_after" in u.query, u.query["page_size"]) for u in reads] == [
+        (True, "200"),  # the incremental read sees nothing
+        (False, "1"),  # the count: 8, not 13
+        (False, "200"),  # so the whole list is read
+    ]
+    assert data.shopping.count_mismatches == 1
+    assert data.shopping.reads_since_full == 0
+
+
+async def test_matching_count_needs_no_full_read(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    data = await set_up(hass, config_entry)
+    aioclient_mock.mock_calls.clear()
+
+    await data.shopping.async_refresh()
+
+    assert data.shopping.data.full_read is False
+    assert len(requests(aioclient_mock, SHOPPING)) == 2
+    assert data.shopping.count_mismatches == 0
+
+
+async def test_count_at_tandoors_cap_starts_no_full_read(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    """At 1000 the count can't be compared: deletions then wait for the tenth read."""
+    data = await set_up(hass, config_entry)
+    chilli = chilli_ids(tandoor)
+    tandoor.shopping = [e for e in tandoor.shopping if e["id"] not in chilli]
+    tandoor.shopping_count = 1000
+
+    await data.shopping.async_refresh()
+
+    assert data.shopping.data.full_read is False
+    assert chilli <= {e.id for e in data.shopping.data.entries}
+    assert data.shopping.count_mismatches == 0
+
+
+async def test_count_that_cannot_be_read_keeps_the_incremental_read(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    data = await set_up(hass, config_entry)
+
+    with patch.object(
+        data.client, "get_shopping_count", side_effect=TandoorError("HTTP 500")
+    ):
+        await data.shopping.async_refresh()
+
+    assert data.shopping.last_update_success is True
+    assert data.shopping.data.full_read is False
+
+
+async def test_full_refresh_reads_everything_now(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    data = await set_up(hass, config_entry)
+    await data.shopping.async_refresh()  # an incremental read: the cursor is set
+    aioclient_mock.mock_calls.clear()
+
+    await data.shopping.async_full_refresh()
+
+    (url,) = requests(aioclient_mock, SHOPPING)
+    assert "updated_after" not in url.query
+    assert data.shopping.data.full_read is True
 
 
 async def test_missing_server_timestamp_means_a_full_read_next(
@@ -298,6 +401,15 @@ async def test_pantry_keeps_only_our_household(
     assert "Next door's fridge" not in {item.location.name for item in pantry.entries}
 
 
+async def test_units_are_read_with_the_places(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    data = await set_up(hass, config_entry)
+
+    assert "g" in data.pantry.data.unit_names
+    assert len(data.pantry.data.units) == 13
+
+
 async def test_pantry_places_are_read_hourly(
     hass: HomeAssistant,
     tandoor: FakeTandoor,
@@ -311,10 +423,15 @@ async def test_pantry_places_are_read_hourly(
     await data.pantry.async_refresh()
     assert len(requests(aioclient_mock, "/api/inventory-entry/")) == 1
     assert requests(aioclient_mock, "/api/inventory-location/") == []
+    assert requests(aioclient_mock, "/api/unit/") == []
 
     freezer.tick(timedelta(hours=1))
     await data.pantry.async_refresh()
     assert len(requests(aioclient_mock, "/api/inventory-location/")) == 1
+    assert len(requests(aioclient_mock, "/api/unit/")) == 1
+
+    await data.pantry.async_full_refresh()  # the refresh service: places and units at once
+    assert len(requests(aioclient_mock, "/api/unit/")) == 2
 
 
 async def test_pantry_403_does_not_start_reauth(

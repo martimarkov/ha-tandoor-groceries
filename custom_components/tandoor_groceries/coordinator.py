@@ -5,8 +5,14 @@
   how deleted entries disappear. The reads in between ask only for entries changed since the
   cursor (``updated_after``) and merge them in. The cursor is the server ``timestamp`` of the
   previous reply minus 2 s, so Tandoor's own clock is used and no change falls into a gap.
-- ``PantryCoordinator``, every 5 minutes: the Pantry entries; the Pantry places once an hour.
-  Only our household's places and their entries are kept (Tandoor filters by space only).
+  After each of those incremental reads, the count check asks Tandoor how many entries the list
+  holds (one entry's worth of reply); if that differs from what we know and is under Tandoor's
+  1000 cap, a full read follows at once, so an entry deleted in Tandoor (a deleted meal plan
+  takes its entries with it) leaves within one poll. Every write from Home Assistant is followed
+  by a full read too (``async_full_refresh``).
+- ``PantryCoordinator``, every 5 minutes: the Pantry entries; the Pantry places and Tandoor's
+  units once an hour (units are for reading typed items such as "500 g flour"). Only our
+  household's places and their entries are kept (Tandoor filters by space only).
 - ``TokenCoordinator``, daily: the token user's API tokens; ours is found by its last 4
   characters, for its expiry date. Nothing shows it yet (the expiry sensor and notice are
   milestone A4), so for now it reads once at startup and shows in the diagnostics.
@@ -37,11 +43,20 @@ from .const import (
     LOCATIONS_INTERVAL,
     LOGGER,
     PANTRY_INTERVAL,
+    SHOPPING_LIST_CAP,
     TOKEN_INTERVAL,
 )
 from .issues import set_list_full
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
-from .tandoor.models import AccessToken, Location, PantryEntry, ShoppingEntry, UserSpace
+from .tandoor.models import (
+    AccessToken,
+    Location,
+    PantryEntry,
+    ShoppingEntries,
+    ShoppingEntry,
+    Unit,
+    UserSpace,
+)
 
 
 @dataclass
@@ -111,6 +126,8 @@ class ShoppingCoordinator(DataUpdateCoordinator[ShoppingData]):
         self.reads_since_full = 0
         self.full_reads = 0
         self.incremental_reads = 0
+        self.count_mismatches = 0
+        """Full reads started by the count check."""
         self._capped = False
 
     @property
@@ -118,29 +135,25 @@ class ShoppingCoordinator(DataUpdateCoordinator[ShoppingData]):
         """Whether the next read reads the whole list."""
         return self.cursor is None or self.reads_since_full + 1 >= FULL_READ_EVERY
 
+    async def async_full_refresh(self) -> None:
+        """Read the whole list now (after a write from Home Assistant, or the refresh service)."""
+        self.cursor = None
+        await self.async_refresh()
+
     async def _async_update_data(self) -> ShoppingData:
-        full = self.next_read_is_full
         try:
-            result = await self.client.get_shopping_entries(
-                updated_after=None if full else self.cursor
-            )
+            if self.next_read_is_full:
+                full, result = True, await self._read_all()
+            else:
+                full, result = False, await self._read_changes()
+                if await self._count_differs():
+                    full, result = True, await self._read_all()
         except TandoorAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="auth_failed"
             ) from err
         except TandoorError as err:
             raise _update_failed(err) from err
-
-        if full:
-            self._entries = {entry.id: entry for entry in result.entries}
-            self.reads_since_full = 0
-            self.full_reads += 1
-            self._capped = result.capped
-            set_list_full(self.hass, self.config_entry, result.capped)
-        else:
-            self._entries.update((entry.id, entry) for entry in result.entries)
-            self.reads_since_full += 1
-            self.incremental_reads += 1
 
         self.cursor = result.timestamp - CURSOR_MARGIN if result.timestamp else None
         LOGGER.debug(
@@ -157,21 +170,69 @@ class ShoppingCoordinator(DataUpdateCoordinator[ShoppingData]):
             full_read=full,
         )
 
+    async def _read_all(self) -> ShoppingEntries:
+        result = await self.client.get_shopping_entries()
+        self._entries = {entry.id: entry for entry in result.entries}
+        self.reads_since_full = 0
+        self.full_reads += 1
+        self._capped = result.capped
+        set_list_full(self.hass, self.config_entry, result.capped)
+        return result
+
+    async def _read_changes(self) -> ShoppingEntries:
+        result = await self.client.get_shopping_entries(updated_after=self.cursor)
+        self._entries.update((entry.id, entry) for entry in result.entries)
+        self.reads_since_full += 1
+        self.incremental_reads += 1
+        return result
+
+    async def _count_differs(self) -> bool:
+        """Whether Tandoor holds a different number of entries than we know (the count check).
+
+        At or over Tandoor's 1000 cap the count can't tell, so no full read is started then. A
+        count that can't be read leaves the incremental read as it is; a refused token doesn't.
+        """
+        try:
+            count = await self.client.get_shopping_count()
+        except TandoorAuthError:
+            raise
+        except TandoorError as err:
+            LOGGER.debug("Couldn't read the shopping list's count: %s", err)
+            return False
+        if count == len(self._entries) or count >= SHOPPING_LIST_CAP:
+            return False
+        LOGGER.debug(
+            "Tandoor counts %d entries, %d known: reading the whole list", count, len(self._entries)
+        )
+        self.count_mismatches += 1
+        return True
+
 
 # -- Pantry -----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class PantryData:
-    """Our household's Pantry: its places, and the entries in them with an amount above 0."""
+    """Our household's Pantry: its places, and the entries in them with an amount above 0.
+
+    ``units`` are all of Tandoor's units, read with the places.
+    """
 
     household_id: int | None
     locations: tuple[Location, ...]
     entries: tuple[PantryEntry, ...]
+    units: tuple[Unit, ...] = ()
+
+    @property
+    def unit_names(self) -> list[str]:
+        """Every unit's name and plural, for reading typed items ("500 g flour")."""
+        names = [unit.name for unit in self.units]
+        names += [unit.plural_name for unit in self.units if unit.plural_name]
+        return names
 
 
 class PantryCoordinator(DataUpdateCoordinator[PantryData]):
-    """Reads the Pantry every 5 minutes and its places every hour, keeping our household's."""
+    """Reads the Pantry every 5 minutes, and its places and the units every hour."""
 
     config_entry: TandoorConfigEntry
 
@@ -194,7 +255,13 @@ class PantryCoordinator(DataUpdateCoordinator[PantryData]):
         self.client = client
         self.household_id = household_id
         self._locations: tuple[Location, ...] = ()
+        self._units: tuple[Unit, ...] = ()
         self._locations_read_at: datetime | None = None
+
+    async def async_full_refresh(self) -> None:
+        """Read the Pantry now, with its places and the units."""
+        self._locations_read_at = None
+        await self.async_refresh()
 
     async def _async_update_data(self) -> PantryData:
         now = dt_util.utcnow()
@@ -205,6 +272,7 @@ class PantryCoordinator(DataUpdateCoordinator[PantryData]):
                 self._locations = tuple(
                     loc for loc in locations if loc.household_id == self.household_id
                 )
+                self._units = tuple(await self.client.get_units())
                 self._locations_read_at = now
             entries = await self.client.get_inventory_entries()
         except TandoorError as err:
@@ -217,6 +285,7 @@ class PantryCoordinator(DataUpdateCoordinator[PantryData]):
             entries=tuple(
                 item for item in entries if item.location.household_id == self.household_id
             ),
+            units=self._units,
         )
 
 

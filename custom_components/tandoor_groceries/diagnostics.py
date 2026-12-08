@@ -58,6 +58,7 @@ async def async_get_config_entry_diagnostics(
             "reads_since_full": shopping.reads_since_full,
             "full_reads": shopping.full_reads,
             "incremental_reads": shopping.incremental_reads,
+            "count_mismatches": shopping.count_mismatches,
             "interval_seconds": shopping.update_interval.total_seconds()
             if shopping.update_interval
             else None,
@@ -67,6 +68,7 @@ async def async_get_config_entry_diagnostics(
             "household_id": pantry.household_id,
             "locations": [loc.name for loc in pantry.data.locations] if pantry.data else [],
             "entries": len(pantry.data.entries) if pantry.data else None,
+            "units": len(pantry.data.units) if pantry.data else None,
         },
         "token": {
             "last_update_success": data.token.last_update_success,
