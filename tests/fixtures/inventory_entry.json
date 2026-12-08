@@ -1,0 +1,1300 @@
+{
+  "count": 9,
+  "next": null,
+  "previous": null,
+  "timestamp": "2026-12-08T19:03:35.047260+00:00",
+  "results": [
+    {
+      "id": 4,
+      "inventory_location": {
+        "id": 3,
+        "name": "Cupboard",
+        "is_freezer": false,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "4",
+      "food": {
+        "id": 15,
+        "name": "jasmine rice",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 29,
+            "property_amount": 355.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 30,
+            "property_amount": 0.6,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 31,
+            "property_amount": 0.2,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 32,
+            "property_amount": 79.0,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 33,
+            "property_amount": 0.1,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 34,
+            "property_amount": 7.0,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 35,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": {
+          "id": 1,
+          "name": "g",
+          "plural_name": "g",
+          "description": null,
+          "base_unit": "g",
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "jasmine rice",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 9,
+        "name": "kg",
+        "plural_name": "kg",
+        "description": null,
+        "base_unit": "kg",
+        "open_data_slug": null
+      },
+      "amount": 1.0,
+      "expires": null,
+      "note": "MealSwipe seed: rice",
+      "label": "#4 - 1.00 (kg) jasmine rice",
+      "created_at": "2026-12-08T18:16:40.770321Z",
+      "created_by": 1
+    },
+    {
+      "id": 9,
+      "inventory_location": {
+        "id": 3,
+        "name": "Cupboard",
+        "is_freezer": false,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "9",
+      "food": {
+        "id": 8,
+        "name": "onion",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": null,
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "onion",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 5,
+        "name": "piece",
+        "plural_name": "piece",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 3.0,
+      "expires": null,
+      "note": "MealSwipe seed: onions",
+      "label": "#9 - 3.00 (piece) onion",
+      "created_at": "2026-12-08T18:16:41.679696Z",
+      "created_by": 1
+    },
+    {
+      "id": 7,
+      "inventory_location": {
+        "id": 1,
+        "name": "Fridge",
+        "is_freezer": false,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "7",
+      "food": {
+        "id": 14,
+        "name": "green beans",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 22,
+            "property_amount": 25.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 23,
+            "property_amount": 0.5,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 24,
+            "property_amount": 0.1,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 25,
+            "property_amount": 3.2,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 26,
+            "property_amount": 2.3,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 27,
+            "property_amount": 1.9,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 28,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": {
+          "id": 1,
+          "name": "g",
+          "plural_name": "g",
+          "description": null,
+          "base_unit": "g",
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "green beans",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 150.0,
+      "expires": "2026-12-07",
+      "note": "MealSwipe seed: beans-past-date",
+      "label": "#7 - 150.00 (g) green beans",
+      "created_at": "2026-12-08T18:16:41.159843Z",
+      "created_by": 1
+    },
+    {
+      "id": 1,
+      "inventory_location": {
+        "id": 1,
+        "name": "Fridge",
+        "is_freezer": false,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "1",
+      "food": {
+        "id": 11,
+        "name": "chicken breast",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 2,
+            "property_amount": 106.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 3,
+            "property_amount": 1.1,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 4,
+            "property_amount": 0.3,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 5,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 6,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 7,
+            "property_amount": 24.0,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 8,
+            "property_amount": 0.15,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": {
+          "id": 1,
+          "name": "g",
+          "plural_name": "g",
+          "description": null,
+          "base_unit": "g",
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "chicken breast",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 650.0,
+      "expires": "2026-12-11",
+      "note": "MealSwipe seed: chicken-fridge",
+      "label": "#1 - 650.00 (g) chicken breast",
+      "created_at": "2026-12-08T18:16:40.135950Z",
+      "created_by": 1
+    },
+    {
+      "id": 3,
+      "inventory_location": {
+        "id": 4,
+        "name": "Next door's fridge",
+        "is_freezer": false,
+        "household": {
+          "id": 2,
+          "name": "Next door",
+          "created_at": "2026-12-08T18:16:39.647137Z",
+          "updated_at": "2026-12-08T18:16:39.647179Z"
+        },
+        "household_id": 2
+      },
+      "sub_location": null,
+      "code": "3",
+      "food": {
+        "id": 11,
+        "name": "chicken breast",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 2,
+            "property_amount": 106.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 3,
+            "property_amount": 1.1,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 4,
+            "property_amount": 0.3,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 5,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 6,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 7,
+            "property_amount": 24.0,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 8,
+            "property_amount": 0.15,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": {
+          "id": 1,
+          "name": "g",
+          "plural_name": "g",
+          "description": null,
+          "base_unit": "g",
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "chicken breast",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 1000.0,
+      "expires": "2026-12-11",
+      "note": "MealSwipe seed: chicken-next-door",
+      "label": "#3 - 1000.00 (g) chicken breast",
+      "created_at": "2026-12-08T18:16:40.399464Z",
+      "created_by": 1
+    },
+    {
+      "id": 6,
+      "inventory_location": {
+        "id": 1,
+        "name": "Fridge",
+        "is_freezer": false,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "6",
+      "food": {
+        "id": 12,
+        "name": "green curry paste",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 9,
+            "property_amount": 18.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 10,
+            "property_amount": 1.2,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 11,
+            "property_amount": 0.15,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 12,
+            "property_amount": 1.35,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 13,
+            "property_amount": 0.3,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 14,
+            "property_amount": 0.98,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 1.0,
+        "properties_food_unit": {
+          "id": 2,
+          "name": "tbsp",
+          "plural_name": "tbsp",
+          "description": null,
+          "base_unit": null,
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "green curry paste",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 23,
+        "name": "jar",
+        "plural_name": "jar",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.0,
+      "expires": "2027-01-07",
+      "note": "MealSwipe seed: curry-paste",
+      "label": "#6 - 1.00 (jar) green curry paste",
+      "created_at": "2026-12-08T18:16:41.073808Z",
+      "created_by": 1
+    },
+    {
+      "id": 8,
+      "inventory_location": {
+        "id": 2,
+        "name": "Freezer",
+        "is_freezer": true,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "8",
+      "food": {
+        "id": 14,
+        "name": "green beans",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 22,
+            "property_amount": 25.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 23,
+            "property_amount": 0.5,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 24,
+            "property_amount": 0.1,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 25,
+            "property_amount": 3.2,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 26,
+            "property_amount": 2.3,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 27,
+            "property_amount": 1.9,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 28,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": {
+          "id": 1,
+          "name": "g",
+          "plural_name": "g",
+          "description": null,
+          "base_unit": "g",
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "green beans",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 100.0,
+      "expires": "2027-02-06",
+      "note": "MealSwipe seed: beans-freezer",
+      "label": "#8 - 100.00 (g) green beans",
+      "created_at": "2026-12-08T18:16:41.389722Z",
+      "created_by": 1
+    },
+    {
+      "id": 2,
+      "inventory_location": {
+        "id": 2,
+        "name": "Freezer",
+        "is_freezer": true,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "2",
+      "food": {
+        "id": 11,
+        "name": "chicken breast",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 2,
+            "property_amount": 106.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 3,
+            "property_amount": 1.1,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 4,
+            "property_amount": 0.3,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 5,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 6,
+            "property_amount": 0.0,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 7,
+            "property_amount": 24.0,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 8,
+            "property_amount": 0.15,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 100.0,
+        "properties_food_unit": {
+          "id": 1,
+          "name": "g",
+          "plural_name": "g",
+          "description": null,
+          "base_unit": "g",
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "chicken breast",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 500.0,
+      "expires": "2027-03-08",
+      "note": "MealSwipe seed: chicken-freezer",
+      "label": "#2 - 500.00 (g) chicken breast",
+      "created_at": "2026-12-08T18:16:40.240411Z",
+      "created_by": 1
+    },
+    {
+      "id": 5,
+      "inventory_location": {
+        "id": 3,
+        "name": "Cupboard",
+        "is_freezer": false,
+        "household": {
+          "id": 1,
+          "name": "Home",
+          "created_at": "2026-12-07T07:29:57.184446Z",
+          "updated_at": "2026-12-07T07:29:57.184454Z"
+        },
+        "household_id": 1
+      },
+      "sub_location": null,
+      "code": "5",
+      "food": {
+        "id": 13,
+        "name": "coconut milk",
+        "plural_name": null,
+        "description": "",
+        "recipe": null,
+        "url": "",
+        "properties": [
+          {
+            "id": 15,
+            "property_amount": 680.0,
+            "property_type": {
+              "id": 1,
+              "name": "Calories",
+              "unit": "kcal",
+              "description": null,
+              "order": 10,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 16,
+            "property_amount": 68.0,
+            "property_type": {
+              "id": 2,
+              "name": "Fat",
+              "unit": "g",
+              "description": null,
+              "order": 20,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 17,
+            "property_amount": 60.0,
+            "property_type": {
+              "id": 3,
+              "name": "Saturated fat",
+              "unit": "g",
+              "description": null,
+              "order": 30,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 18,
+            "property_amount": 10.0,
+            "property_type": {
+              "id": 4,
+              "name": "Carbohydrates",
+              "unit": "g",
+              "description": null,
+              "order": 40,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 19,
+            "property_amount": 8.0,
+            "property_type": {
+              "id": 5,
+              "name": "Sugars",
+              "unit": "g",
+              "description": null,
+              "order": 50,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 20,
+            "property_amount": 5.6,
+            "property_type": {
+              "id": 6,
+              "name": "Protein",
+              "unit": "g",
+              "description": null,
+              "order": 60,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          },
+          {
+            "id": 21,
+            "property_amount": 0.2,
+            "property_type": {
+              "id": 8,
+              "name": "Salt",
+              "unit": "g",
+              "description": null,
+              "order": 80,
+              "open_data_slug": null,
+              "fdc_id": null
+            }
+          }
+        ],
+        "properties_food_amount": 1.0,
+        "properties_food_unit": {
+          "id": 3,
+          "name": "tin",
+          "plural_name": "tin",
+          "description": null,
+          "base_unit": null,
+          "open_data_slug": null
+        },
+        "fdc_id": null,
+        "food_onhand": false,
+        "supermarket_category": null,
+        "parent": null,
+        "numchild": 0,
+        "inherit_fields": [],
+        "full_name": "coconut milk",
+        "ignore_shopping": false,
+        "substitute": [],
+        "substitute_siblings": false,
+        "substitute_children": false,
+        "substitute_onhand": false,
+        "child_inherit_fields": [],
+        "open_data_slug": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 4,
+        "name": "ml",
+        "plural_name": "ml",
+        "description": null,
+        "base_unit": "ml",
+        "open_data_slug": null
+      },
+      "amount": 800.0,
+      "expires": "2027-06-26",
+      "note": "MealSwipe seed: coconut-milk",
+      "label": "#5 - 800.00 (ml) coconut milk",
+      "created_at": "2026-12-08T18:16:40.881724Z",
+      "created_by": 1
+    }
+  ]
+}

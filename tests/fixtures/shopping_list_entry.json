@@ -1,0 +1,1651 @@
+{
+  "count": 13,
+  "next": null,
+  "previous": null,
+  "timestamp": "2026-12-08T19:04:22.832301+00:00",
+  "results": [
+    {
+      "id": 1062,
+      "list_recipe": 216,
+      "shopping_lists": [],
+      "food": {
+        "id": 11,
+        "name": "chicken breast",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 500.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": 12,
+      "list_recipe_data": {
+        "id": 216,
+        "name": "",
+        "recipe": 3,
+        "recipe_data": {
+          "id": 3,
+          "name": "Thai Green Curry",
+          "description": "Fragrant coconut curry with chicken and green beans.",
+          "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+          "keywords": [
+            {
+              "id": 1,
+              "label": "Curry"
+            },
+            {
+              "id": 2,
+              "label": "Chicken"
+            },
+            {
+              "id": 5,
+              "label": "Quick"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 20,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:29:58.942538Z",
+          "updated_at": "2026-12-07T07:29:59.494819Z",
+          "internal": false,
+          "private": false,
+          "servings": 4,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 569,
+          "title": "zz-a1-curry",
+          "recipe": {
+            "id": 3,
+            "name": "Thai Green Curry",
+            "description": "Fragrant coconut curry with chicken and green beans.",
+            "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+            "keywords": [
+              {
+                "id": 1,
+                "label": "Curry"
+              },
+              {
+                "id": 2,
+                "label": "Chicken"
+              },
+              {
+                "id": 5,
+                "label": "Quick"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 20,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:29:58.942538Z",
+            "updated_at": "2026-12-07T07:29:59.494819Z",
+            "internal": false,
+            "private": false,
+            "servings": 4,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-14T18:30:00Z",
+          "to_date": "2026-12-14T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Thai Green Curry",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 569,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:03:57.361327Z",
+      "updated_at": "2026-12-08T19:03:57.361404Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1063,
+      "list_recipe": 216,
+      "shopping_lists": [],
+      "food": {
+        "id": 12,
+        "name": "green curry paste",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 2,
+        "name": "tbsp",
+        "plural_name": "tbsp",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 3.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": 13,
+      "list_recipe_data": {
+        "id": 216,
+        "name": "",
+        "recipe": 3,
+        "recipe_data": {
+          "id": 3,
+          "name": "Thai Green Curry",
+          "description": "Fragrant coconut curry with chicken and green beans.",
+          "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+          "keywords": [
+            {
+              "id": 1,
+              "label": "Curry"
+            },
+            {
+              "id": 2,
+              "label": "Chicken"
+            },
+            {
+              "id": 5,
+              "label": "Quick"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 20,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:29:58.942538Z",
+          "updated_at": "2026-12-07T07:29:59.494819Z",
+          "internal": false,
+          "private": false,
+          "servings": 4,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 569,
+          "title": "zz-a1-curry",
+          "recipe": {
+            "id": 3,
+            "name": "Thai Green Curry",
+            "description": "Fragrant coconut curry with chicken and green beans.",
+            "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+            "keywords": [
+              {
+                "id": 1,
+                "label": "Curry"
+              },
+              {
+                "id": 2,
+                "label": "Chicken"
+              },
+              {
+                "id": 5,
+                "label": "Quick"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 20,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:29:58.942538Z",
+            "updated_at": "2026-12-07T07:29:59.494819Z",
+            "internal": false,
+            "private": false,
+            "servings": 4,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-14T18:30:00Z",
+          "to_date": "2026-12-14T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Thai Green Curry",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 569,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:03:57.361441Z",
+      "updated_at": "2026-12-08T19:03:57.361446Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1064,
+      "list_recipe": 216,
+      "shopping_lists": [],
+      "food": {
+        "id": 13,
+        "name": "coconut milk",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 3,
+        "name": "tin",
+        "plural_name": "tin",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": 14,
+      "list_recipe_data": {
+        "id": 216,
+        "name": "",
+        "recipe": 3,
+        "recipe_data": {
+          "id": 3,
+          "name": "Thai Green Curry",
+          "description": "Fragrant coconut curry with chicken and green beans.",
+          "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+          "keywords": [
+            {
+              "id": 1,
+              "label": "Curry"
+            },
+            {
+              "id": 2,
+              "label": "Chicken"
+            },
+            {
+              "id": 5,
+              "label": "Quick"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 20,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:29:58.942538Z",
+          "updated_at": "2026-12-07T07:29:59.494819Z",
+          "internal": false,
+          "private": false,
+          "servings": 4,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 569,
+          "title": "zz-a1-curry",
+          "recipe": {
+            "id": 3,
+            "name": "Thai Green Curry",
+            "description": "Fragrant coconut curry with chicken and green beans.",
+            "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+            "keywords": [
+              {
+                "id": 1,
+                "label": "Curry"
+              },
+              {
+                "id": 2,
+                "label": "Chicken"
+              },
+              {
+                "id": 5,
+                "label": "Quick"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 20,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:29:58.942538Z",
+            "updated_at": "2026-12-07T07:29:59.494819Z",
+            "internal": false,
+            "private": false,
+            "servings": 4,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-14T18:30:00Z",
+          "to_date": "2026-12-14T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Thai Green Curry",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 569,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:03:57.361465Z",
+      "updated_at": "2026-12-08T19:03:57.361470Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1065,
+      "list_recipe": 216,
+      "shopping_lists": [],
+      "food": {
+        "id": 14,
+        "name": "green beans",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 200.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": 15,
+      "list_recipe_data": {
+        "id": 216,
+        "name": "",
+        "recipe": 3,
+        "recipe_data": {
+          "id": 3,
+          "name": "Thai Green Curry",
+          "description": "Fragrant coconut curry with chicken and green beans.",
+          "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+          "keywords": [
+            {
+              "id": 1,
+              "label": "Curry"
+            },
+            {
+              "id": 2,
+              "label": "Chicken"
+            },
+            {
+              "id": 5,
+              "label": "Quick"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 20,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:29:58.942538Z",
+          "updated_at": "2026-12-07T07:29:59.494819Z",
+          "internal": false,
+          "private": false,
+          "servings": 4,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 569,
+          "title": "zz-a1-curry",
+          "recipe": {
+            "id": 3,
+            "name": "Thai Green Curry",
+            "description": "Fragrant coconut curry with chicken and green beans.",
+            "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+            "keywords": [
+              {
+                "id": 1,
+                "label": "Curry"
+              },
+              {
+                "id": 2,
+                "label": "Chicken"
+              },
+              {
+                "id": 5,
+                "label": "Quick"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 20,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:29:58.942538Z",
+            "updated_at": "2026-12-07T07:29:59.494819Z",
+            "internal": false,
+            "private": false,
+            "servings": 4,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-14T18:30:00Z",
+          "to_date": "2026-12-14T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Thai Green Curry",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 569,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:03:57.361488Z",
+      "updated_at": "2026-12-08T19:03:57.361492Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1066,
+      "list_recipe": 216,
+      "shopping_lists": [],
+      "food": {
+        "id": 15,
+        "name": "jasmine rice",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 300.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": 16,
+      "list_recipe_data": {
+        "id": 216,
+        "name": "",
+        "recipe": 3,
+        "recipe_data": {
+          "id": 3,
+          "name": "Thai Green Curry",
+          "description": "Fragrant coconut curry with chicken and green beans.",
+          "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+          "keywords": [
+            {
+              "id": 1,
+              "label": "Curry"
+            },
+            {
+              "id": 2,
+              "label": "Chicken"
+            },
+            {
+              "id": 5,
+              "label": "Quick"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 20,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:29:58.942538Z",
+          "updated_at": "2026-12-07T07:29:59.494819Z",
+          "internal": false,
+          "private": false,
+          "servings": 4,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 569,
+          "title": "zz-a1-curry",
+          "recipe": {
+            "id": 3,
+            "name": "Thai Green Curry",
+            "description": "Fragrant coconut curry with chicken and green beans.",
+            "image": "http://127.0.0.1:8080/media/recipes/8bb52fc7-e5ab-4364-ad0b-886c192da9da_3.png",
+            "keywords": [
+              {
+                "id": 1,
+                "label": "Curry"
+              },
+              {
+                "id": 2,
+                "label": "Chicken"
+              },
+              {
+                "id": 5,
+                "label": "Quick"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 20,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:29:58.942538Z",
+            "updated_at": "2026-12-07T07:29:59.494819Z",
+            "internal": false,
+            "private": false,
+            "servings": 4,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-14T18:30:00Z",
+          "to_date": "2026-12-14T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Thai Green Curry",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 569,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:03:57.361510Z",
+      "updated_at": "2026-12-08T19:03:57.361514Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1067,
+      "list_recipe": 217,
+      "shopping_lists": [],
+      "food": {
+        "id": 7,
+        "name": "beef mince",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 1,
+        "name": "g",
+        "plural_name": "g",
+        "description": null,
+        "base_unit": "g",
+        "open_data_slug": null
+      },
+      "amount": 500.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": 31,
+      "list_recipe_data": {
+        "id": 217,
+        "name": "",
+        "recipe": 7,
+        "recipe_data": {
+          "id": 7,
+          "name": "Chilli con Carne",
+          "description": "A big pot of beef and bean chilli that freezes well.",
+          "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+          "keywords": [
+            {
+              "id": 4,
+              "label": "Beef"
+            },
+            {
+              "id": 10,
+              "label": "Batch cook"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 90,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:30:01.229787Z",
+          "updated_at": "2026-12-07T07:30:01.750835Z",
+          "internal": false,
+          "private": false,
+          "servings": 6,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 570,
+          "title": "zz-a1-chilli",
+          "recipe": {
+            "id": 7,
+            "name": "Chilli con Carne",
+            "description": "A big pot of beef and bean chilli that freezes well.",
+            "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+            "keywords": [
+              {
+                "id": 4,
+                "label": "Beef"
+              },
+              {
+                "id": 10,
+                "label": "Batch cook"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 90,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:30:01.229787Z",
+            "updated_at": "2026-12-07T07:30:01.750835Z",
+            "internal": false,
+            "private": false,
+            "servings": 6,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-16T18:30:00Z",
+          "to_date": "2026-12-16T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Chilli con Carne",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 570,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:19.985223Z",
+      "updated_at": "2026-12-08T19:04:19.985437Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1068,
+      "list_recipe": 217,
+      "shopping_lists": [],
+      "food": {
+        "id": 29,
+        "name": "kidney beans",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 3,
+        "name": "tin",
+        "plural_name": "tin",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.3333,
+      "order": 0,
+      "checked": false,
+      "ingredient": 32,
+      "list_recipe_data": {
+        "id": 217,
+        "name": "",
+        "recipe": 7,
+        "recipe_data": {
+          "id": 7,
+          "name": "Chilli con Carne",
+          "description": "A big pot of beef and bean chilli that freezes well.",
+          "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+          "keywords": [
+            {
+              "id": 4,
+              "label": "Beef"
+            },
+            {
+              "id": 10,
+              "label": "Batch cook"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 90,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:30:01.229787Z",
+          "updated_at": "2026-12-07T07:30:01.750835Z",
+          "internal": false,
+          "private": false,
+          "servings": 6,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 570,
+          "title": "zz-a1-chilli",
+          "recipe": {
+            "id": 7,
+            "name": "Chilli con Carne",
+            "description": "A big pot of beef and bean chilli that freezes well.",
+            "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+            "keywords": [
+              {
+                "id": 4,
+                "label": "Beef"
+              },
+              {
+                "id": 10,
+                "label": "Batch cook"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 90,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:30:01.229787Z",
+            "updated_at": "2026-12-07T07:30:01.750835Z",
+            "internal": false,
+            "private": false,
+            "servings": 6,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-16T18:30:00Z",
+          "to_date": "2026-12-16T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Chilli con Carne",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 570,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:19.985474Z",
+      "updated_at": "2026-12-08T19:04:19.985483Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1069,
+      "list_recipe": 217,
+      "shopping_lists": [],
+      "food": {
+        "id": 4,
+        "name": "chopped tomatoes",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 3,
+        "name": "tin",
+        "plural_name": "tin",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.3333,
+      "order": 0,
+      "checked": false,
+      "ingredient": 33,
+      "list_recipe_data": {
+        "id": 217,
+        "name": "",
+        "recipe": 7,
+        "recipe_data": {
+          "id": 7,
+          "name": "Chilli con Carne",
+          "description": "A big pot of beef and bean chilli that freezes well.",
+          "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+          "keywords": [
+            {
+              "id": 4,
+              "label": "Beef"
+            },
+            {
+              "id": 10,
+              "label": "Batch cook"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 90,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:30:01.229787Z",
+          "updated_at": "2026-12-07T07:30:01.750835Z",
+          "internal": false,
+          "private": false,
+          "servings": 6,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 570,
+          "title": "zz-a1-chilli",
+          "recipe": {
+            "id": 7,
+            "name": "Chilli con Carne",
+            "description": "A big pot of beef and bean chilli that freezes well.",
+            "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+            "keywords": [
+              {
+                "id": 4,
+                "label": "Beef"
+              },
+              {
+                "id": 10,
+                "label": "Batch cook"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 90,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:30:01.229787Z",
+            "updated_at": "2026-12-07T07:30:01.750835Z",
+            "internal": false,
+            "private": false,
+            "servings": 6,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-16T18:30:00Z",
+          "to_date": "2026-12-16T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Chilli con Carne",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 570,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:19.985514Z",
+      "updated_at": "2026-12-08T19:04:19.985520Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1070,
+      "list_recipe": 217,
+      "shopping_lists": [],
+      "food": {
+        "id": 30,
+        "name": "chilli powder",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 6,
+        "name": "tsp",
+        "plural_name": "tsp",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.3333,
+      "order": 0,
+      "checked": false,
+      "ingredient": 34,
+      "list_recipe_data": {
+        "id": 217,
+        "name": "",
+        "recipe": 7,
+        "recipe_data": {
+          "id": 7,
+          "name": "Chilli con Carne",
+          "description": "A big pot of beef and bean chilli that freezes well.",
+          "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+          "keywords": [
+            {
+              "id": 4,
+              "label": "Beef"
+            },
+            {
+              "id": 10,
+              "label": "Batch cook"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 90,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:30:01.229787Z",
+          "updated_at": "2026-12-07T07:30:01.750835Z",
+          "internal": false,
+          "private": false,
+          "servings": 6,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 570,
+          "title": "zz-a1-chilli",
+          "recipe": {
+            "id": 7,
+            "name": "Chilli con Carne",
+            "description": "A big pot of beef and bean chilli that freezes well.",
+            "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+            "keywords": [
+              {
+                "id": 4,
+                "label": "Beef"
+              },
+              {
+                "id": 10,
+                "label": "Batch cook"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 90,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:30:01.229787Z",
+            "updated_at": "2026-12-07T07:30:01.750835Z",
+            "internal": false,
+            "private": false,
+            "servings": 6,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-16T18:30:00Z",
+          "to_date": "2026-12-16T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Chilli con Carne",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 570,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:19.985544Z",
+      "updated_at": "2026-12-08T19:04:19.985557Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1071,
+      "list_recipe": 217,
+      "shopping_lists": [],
+      "food": {
+        "id": 8,
+        "name": "onion",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 5,
+        "name": "piece",
+        "plural_name": "piece",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.3333,
+      "order": 0,
+      "checked": false,
+      "ingredient": 35,
+      "list_recipe_data": {
+        "id": 217,
+        "name": "",
+        "recipe": 7,
+        "recipe_data": {
+          "id": 7,
+          "name": "Chilli con Carne",
+          "description": "A big pot of beef and bean chilli that freezes well.",
+          "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+          "keywords": [
+            {
+              "id": 4,
+              "label": "Beef"
+            },
+            {
+              "id": 10,
+              "label": "Batch cook"
+            }
+          ],
+          "working_time": 20,
+          "waiting_time": 90,
+          "created_by": {
+            "id": 1,
+            "username": "alex",
+            "first_name": "",
+            "last_name": "",
+            "display_name": "alex",
+            "is_staff": true,
+            "is_superuser": true,
+            "is_active": true
+          },
+          "created_at": "2026-12-07T07:30:01.229787Z",
+          "updated_at": "2026-12-07T07:30:01.750835Z",
+          "internal": false,
+          "private": false,
+          "servings": 6,
+          "servings_text": "",
+          "rating": null,
+          "last_cooked": null,
+          "new": true
+        },
+        "meal_plan_data": {
+          "id": 570,
+          "title": "zz-a1-chilli",
+          "recipe": {
+            "id": 7,
+            "name": "Chilli con Carne",
+            "description": "A big pot of beef and bean chilli that freezes well.",
+            "image": "http://127.0.0.1:8080/media/recipes/3eea7d58-9f3e-44da-bd0e-e33235a58206_7.png",
+            "keywords": [
+              {
+                "id": 4,
+                "label": "Beef"
+              },
+              {
+                "id": 10,
+                "label": "Batch cook"
+              }
+            ],
+            "working_time": 20,
+            "waiting_time": 90,
+            "created_by": {
+              "id": 1,
+              "username": "alex",
+              "first_name": "",
+              "last_name": "",
+              "display_name": "alex",
+              "is_staff": true,
+              "is_superuser": true,
+              "is_active": true
+            },
+            "created_at": "2026-12-07T07:30:01.229787Z",
+            "updated_at": "2026-12-07T07:30:01.750835Z",
+            "internal": false,
+            "private": false,
+            "servings": 6,
+            "servings_text": "",
+            "rating": null,
+            "last_cooked": null,
+            "new": true
+          },
+          "servings": 4.0,
+          "note": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "note_markdown": "ha-tandoor-groceries fixture recording; deleted straight after",
+          "from_date": "2026-12-16T18:30:00Z",
+          "to_date": "2026-12-16T18:30:00Z",
+          "meal_type": {
+            "id": 7,
+            "name": "Dinner",
+            "order": 0,
+            "time": "18:30:00",
+            "color": null,
+            "created_by": 1
+          },
+          "created_by": 1,
+          "recipe_name": "Chilli con Carne",
+          "meal_type_name": "Dinner",
+          "shopping": true
+        },
+        "mealplan": 570,
+        "servings": 4.0,
+        "created_by": {
+          "id": 1,
+          "username": "alex",
+          "first_name": "",
+          "last_name": "",
+          "display_name": "alex",
+          "is_staff": true,
+          "is_superuser": true,
+          "is_active": true
+        }
+      },
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:19.985582Z",
+      "updated_at": "2026-12-08T19:04:19.985588Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1072,
+      "list_recipe": null,
+      "shopping_lists": [],
+      "food": {
+        "id": 107,
+        "name": "zz-a1-oat milk",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": null,
+      "amount": 2.0,
+      "order": 0,
+      "checked": true,
+      "ingredient": null,
+      "list_recipe_data": null,
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:21.799296Z",
+      "updated_at": "2026-12-08T19:04:22.686799Z",
+      "completed_at": "2026-12-08T19:04:22.686799Z",
+      "delay_until": null
+    },
+    {
+      "id": 1073,
+      "list_recipe": null,
+      "shopping_lists": [],
+      "food": {
+        "id": 8,
+        "name": "onion",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": {
+        "id": 5,
+        "name": "piece",
+        "plural_name": "piece",
+        "description": null,
+        "base_unit": null,
+        "open_data_slug": null
+      },
+      "amount": 1.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": null,
+      "list_recipe_data": null,
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:21.915797Z",
+      "updated_at": "2026-12-08T19:04:21.915822Z",
+      "completed_at": null,
+      "delay_until": null
+    },
+    {
+      "id": 1074,
+      "list_recipe": null,
+      "shopping_lists": [],
+      "food": {
+        "id": 108,
+        "name": "zz-a1-sea salt",
+        "plural_name": null,
+        "supermarket_category": null,
+        "shopping_lists": []
+      },
+      "unit": null,
+      "amount": 0.0,
+      "order": 0,
+      "checked": false,
+      "ingredient": null,
+      "list_recipe_data": null,
+      "created_by": {
+        "id": 1,
+        "username": "alex",
+        "first_name": "",
+        "last_name": "",
+        "display_name": "alex",
+        "is_staff": true,
+        "is_superuser": true,
+        "is_active": true
+      },
+      "created_at": "2026-12-08T19:04:22.461030Z",
+      "updated_at": "2026-12-08T19:04:22.468085Z",
+      "completed_at": null,
+      "delay_until": null
+    }
+  ]
+}

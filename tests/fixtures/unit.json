@@ -1,0 +1,112 @@
+{
+  "count": 13,
+  "next": null,
+  "previous": null,
+  "timestamp": "2026-12-08T19:03:52.786746+00:00",
+  "results": [
+    {
+      "id": 8,
+      "name": "clove",
+      "plural_name": "clove",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 10,
+      "name": "cm",
+      "plural_name": "cm",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 1,
+      "name": "g",
+      "plural_name": "g",
+      "description": null,
+      "base_unit": "g",
+      "open_data_slug": null
+    },
+    {
+      "id": 23,
+      "name": "jar",
+      "plural_name": "jar",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 9,
+      "name": "kg",
+      "plural_name": "kg",
+      "description": null,
+      "base_unit": "kg",
+      "open_data_slug": null
+    },
+    {
+      "id": 7,
+      "name": "l",
+      "plural_name": "l",
+      "description": null,
+      "base_unit": "l",
+      "open_data_slug": null
+    },
+    {
+      "id": 12,
+      "name": "leaf",
+      "plural_name": "leaf",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 4,
+      "name": "ml",
+      "plural_name": "ml",
+      "description": null,
+      "base_unit": "ml",
+      "open_data_slug": null
+    },
+    {
+      "id": 5,
+      "name": "piece",
+      "plural_name": "piece",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 11,
+      "name": "stick",
+      "plural_name": "stick",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 2,
+      "name": "tbsp",
+      "plural_name": "tbsp",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 3,
+      "name": "tin",
+      "plural_name": "tin",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    },
+    {
+      "id": 6,
+      "name": "tsp",
+      "plural_name": "tsp",
+      "description": null,
+      "base_unit": null,
+      "open_data_slug": null
+    }
+  ]
+}

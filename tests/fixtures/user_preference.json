@@ -1,0 +1,43 @@
+[
+  {
+    "user": {
+      "id": 1,
+      "username": "alex",
+      "first_name": "",
+      "last_name": "",
+      "display_name": "alex",
+      "is_staff": true,
+      "is_superuser": true,
+      "is_active": true
+    },
+    "image": null,
+    "theme": "TANDOOR",
+    "nav_bg_color": "#ddbf86",
+    "nav_text_color": "DARK",
+    "nav_show_logo": true,
+    "default_unit": "g",
+    "default_page": "SEARCH",
+    "use_fractions": false,
+    "use_kj": false,
+    "nav_sticky": true,
+    "ingredient_decimals": 2,
+    "comments": true,
+    "shopping_auto_sync": 5,
+    "mealplan_autoadd_shopping": false,
+    "food_inherit_default": [],
+    "default_delay": 4.0,
+    "mealplan_autoinclude_related": true,
+    "mealplan_autoexclude_onhand": true,
+    "shopping_recent_days": 7,
+    "csv_delim": ",",
+    "csv_prefix": "",
+    "shopping_update_food_lists": true,
+    "default_meal_type": null,
+    "default_meal_type_id": null,
+    "filter_to_supermarket": false,
+    "shopping_add_onhand": false,
+    "left_handed": false,
+    "show_step_ingredients": true,
+    "food_children_exist": false
+  }
+]
