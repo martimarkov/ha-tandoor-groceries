@@ -4,8 +4,6 @@ HTTP is faked with Home Assistant's AiohttpClientMocker (the ``aioclient_mock`` 
 aioresponses (0.7.9, the newest) does not work with aiohttp 3.14, which Home Assistant 2026.12 uses.
 """
 
-import asyncio
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
 import aiohttp
@@ -23,12 +21,12 @@ from custom_components.tandoor_groceries.tandoor.api import (
 from .helpers import (
     BASE_URL,
     SHOPPING_URL,
+    TOKEN,
     load_json,
     make_shopping_entries,
+    register_pages,
     shopping_pages,
 )
-
-TOKEN = "test-token"
 
 
 @pytest.fixture
@@ -36,24 +34,9 @@ def mocked(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
     return aioclient_mock
 
 
-@pytest.fixture
-async def client(aioclient_mock: AiohttpClientMocker) -> AsyncIterator[TandoorClient]:
-    session = aioclient_mock.create_session(asyncio.get_running_loop())
-    try:
-        yield TandoorClient(session, BASE_URL + "/", TOKEN)
-    finally:
-        await session.close()
-
-
 def requested(mock: AiohttpClientMocker) -> list[tuple[str, URL, dict]]:
     """Every request made, in order: (method, url, headers)."""
     return [(method, url, headers) for method, url, _data, headers in mock.mock_calls]
-
-
-def register_pages(mock: AiohttpClientMocker, pages: list[tuple[str, dict]]) -> None:
-    """Register pages last first: the mocker takes the first match whose query is a subset."""
-    for url, page in reversed(pages):
-        mock.get(url, json=page)
 
 
 async def test_reads_all_230_entries_over_5_pages(

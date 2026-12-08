@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -15,6 +17,7 @@ def load_json(name: str) -> Any:
 
 
 BASE_URL = "https://tandoor.test"
+TOKEN = "test-token"
 SHOPPING_URL = f"{BASE_URL}/api/shopping-list-entry/"
 
 # Units as the local Tandoor has them (tests/fixtures/unit.json).
@@ -74,3 +77,9 @@ def shopping_pages(
             )
         )
     return pages
+
+
+def register_pages(mock: AiohttpClientMocker, pages: list[tuple[str, dict[str, Any]]]) -> None:
+    """Register pages last first: the mocker answers with the first match whose query is a subset."""
+    for url, page in reversed(pages):
+        mock.get(url, json=page)
