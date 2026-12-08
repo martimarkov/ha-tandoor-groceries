@@ -10,3 +10,9 @@ __pycache__/
 *.env
 .env
 .DS_Store
+# The development Home Assistant (scripts/dev-ha.sh): only its configuration.yaml is kept.
+# Everything else in that folder is written at run time: .storage/ (config entries with the
+# Tandoor token, users), the log, any database, the dev login (.dev-login.json) and the link
+# to custom_components.
+dev/ha-config/*
+!dev/ha-config/configuration.yaml
