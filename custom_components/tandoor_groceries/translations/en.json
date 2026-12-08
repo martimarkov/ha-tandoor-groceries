@@ -125,5 +125,17 @@
       "title": "The Tandoor token can only read",
       "description": "Tandoor refused a change from Home Assistant because the API token for {username} can only read, so the shopping list can't be changed from Home Assistant. In Tandoor, go to Settings → API, make a token with read and write access, then delete the old one. Home Assistant then asks for the new token. This notice goes away once a change goes through, or at the next daily check of the token."
     }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Reads Tandoor's whole shopping list and the Pantry now, instead of waiting for the next read.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to read. Leave it out to read all of them."
+        }
+      }
+    }
   }
 }

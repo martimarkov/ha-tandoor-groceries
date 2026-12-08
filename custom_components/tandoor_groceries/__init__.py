@@ -9,6 +9,8 @@ Setting up a config entry:
 3. sets up the platforms;
 4. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
+
+The action ``tandoor_groceries.refresh`` (services.py) is registered once, in ``async_setup``.
 """
 
 from __future__ import annotations
@@ -18,8 +20,10 @@ from datetime import datetime
 from homeassistant.const import CONF_API_TOKEN, CONF_URL, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, HOURLY_CHECKS_INTERVAL, LOGGER
 from .coordinator import (
@@ -30,9 +34,18 @@ from .coordinator import (
     TokenCoordinator,
 )
 from .issues import async_check_add_onhand, async_check_connector
+from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 
 PLATFORMS: list[Platform] = [Platform.TODO]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the integration's actions."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:

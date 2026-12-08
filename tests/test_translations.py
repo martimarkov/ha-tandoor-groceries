@@ -48,7 +48,8 @@ def test_every_exception_and_notice_has_text() -> None:
 
     strings = load("strings.json")
     source = "\n".join(path.read_text() for path in COMPONENT.rglob("*.py"))
-    literal = set(re.findall(r'translation_key="(\w+)"', source))
+    literal = set(re.findall(r'translation_domain=DOMAIN,\s*translation_key="(\w+)"', source))
+    assert {"auth_failed", "update_failed"} <= literal  # the pattern still finds them
     issue_keys = {value for name, value in vars(const).items() if name.startswith("ISSUE_")}
 
     assert literal | _keys(writer) | _keys(edits) <= set(strings["exceptions"]) | issue_keys
@@ -56,3 +57,15 @@ def test_every_exception_and_notice_has_text() -> None:
     for section in ("exceptions", "issues"):
         for key, text in strings[section].items():
             assert all(value.strip() for value in text.values()), (section, key)
+
+
+def test_every_action_has_text_and_an_icon() -> None:
+    import yaml
+
+    services = yaml.safe_load((COMPONENT / "services.yaml").read_text())
+    strings = load("strings.json")["services"]
+    icons = load("icons.json")["services"]
+
+    assert set(services) == set(strings) == set(icons)
+    for name, spec in services.items():
+        assert set(spec.get("fields", {})) == set(strings[name].get("fields", {}))
