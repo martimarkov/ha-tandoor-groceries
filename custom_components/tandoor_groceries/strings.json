@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tandoor",
+        "description": "Use an API token for your own Tandoor user, with read and write access (in Tandoor: Settings → API). Before you start, turn off \"add to on hand when ticked\" in Tandoor's shopping settings.",
+        "data": {
+          "url": "Tandoor address",
+          "api_token": "API token"
+        },
+        "data_description": {
+          "url": "The address Tandoor answers on, for example https://tandoor.example.com",
+          "api_token": "Starts with tda_"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Tandoor refused the token",
+        "description": "Tandoor at {url} no longer accepts the token for {username}. Paste a new API token for the same Tandoor user.",
+        "data": {
+          "api_token": "API token"
+        },
+        "data_description": {
+          "api_token": "Starts with tda_"
+        }
+      },
+      "reconfigure": {
+        "title": "Change Tandoor's address",
+        "description": "The token stays the same. It must work at the new address for the same Tandoor user ({username}).",
+        "data": {
+          "url": "Tandoor address"
+        },
+        "data_description": {
+          "url": "For example https://tandoor.example.com, or Tandoor's address on the home network"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter a full address starting with http:// or https://.",
+      "invalid_auth": "Tandoor refused the token. Check that you copied all of it and that it hasn't expired or been deleted.",
+      "cannot_connect": "Can't reach Tandoor at that address.",
+      "not_tandoor": "Something answered at that address, but not the way Tandoor 2.x does.",
+      "add_onhand_on": "Turn off \"add to on hand when ticked\" in Tandoor's shopping settings, then try again. With it on, Tandoor clears a food's \"on hand\" whenever a line is changed.",
+      "no_household": "This Tandoor user isn't in a household. Add them to one in Tandoor's space settings.",
+      "no_pantry_access": "This Tandoor user may not read the Pantry. They need at least the \"user\" role in the space.",
+      "unknown": "Unexpected error. The Home Assistant log has the details."
+    },
+    "abort": {
+      "already_configured": "This Tandoor user is already set up.",
+      "wrong_account": "That token belongs to a different Tandoor user. Use a token for the user this was set up with."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tandoor Groceries options",
+        "data": {
+          "scan_interval": "Read the shopping list every"
+        },
+        "data_description": {
+          "scan_interval": "Seconds, from 30 to 300. Each read asks only for what changed; every tenth read reads the whole list, which also catches lines deleted in Tandoor."
+        }
+      }
+    }
+  }
+}

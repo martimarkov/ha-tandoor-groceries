@@ -1,25 +1,295 @@
-"""Config flow for Tandoor Groceries.
+"""Config flow for Tandoor Groceries: setup, reauth, reconfigure and options (PLAN.md 3.2).
 
-A stub: hassfest requires config_flow.py when the manifest says "config_flow": true.
-The real flow (URL, token, checks, reauth) is milestone A2.
+Setup asks for Tandoor's address and an API token, then checks, in this order:
+
+1. ``GET /api/user-space/all_personal/``: whose token it is (the ``active`` space) and their
+   household. Tandoor 2.7.9 answers a wrong token with 403, so 401 and 403 both mean "bad token".
+2. ``GET /api/user-preference/``: if ``shopping_add_onhand`` is on, setup stops. With it on,
+   Tandoor clears a food's "on hand" whenever an entry is changed without ``checked: true``.
+3. ``GET /api/inventory-location/``: that the user may read the Pantry. The token already worked
+   in step 1, so a 403 here means the user lacks rights, not a bad token.
+
+The unique id is ``<host>-<user id>`` (the port is added when it isn't the scheme's default). It
+stays the same when the address changes through Reconfigure, so entity ids never change.
+
+Reauth asks for a new token only; Reconfigure for a new address only. Both refuse a token that
+belongs to a different Tandoor user ("wrong_account").
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, override
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+import probatio
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.const import CONF_API_TOKEN, CONF_SCAN_INTERVAL, CONF_URL
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from yarl import URL
 
-from .const import DOMAIN
+from .const import (
+    CONF_USER_ID,
+    CONF_USERNAME,
+    DEFAULT_SCAN_INTERVAL,
+    DEFAULT_URL,
+    DOMAIN,
+    LOGGER,
+    MAX_SCAN_INTERVAL,
+    MIN_SCAN_INTERVAL,
+)
+from .tandoor.api import (
+    TandoorAuthError,
+    TandoorClient,
+    TandoorConnectionError,
+    TandoorError,
+)
+
+_URL_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
+_TOKEN_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+
+@dataclass(frozen=True, slots=True)
+class TandoorAccount:
+    """Who a token belongs to, as Tandoor reported it during the checks."""
+
+    user_id: int
+    username: str
+    display_name: str
+    household: str
+
+
+class CheckFailed(Exception):
+    """A setup check failed; ``error`` is the key of the message shown on the form."""
+
+    def __init__(self, error: str) -> None:
+        """Remember the form error key."""
+        super().__init__(error)
+        self.error = error
+
+
+def normalize_url(url: str) -> str:
+    """Return the address without spaces or a trailing slash; raise CheckFailed if unusable."""
+    text = url.strip().rstrip("/")
+    try:
+        parsed = URL(text)
+    except ValueError as err:
+        raise CheckFailed("invalid_url") from err
+    if parsed.scheme not in ("http", "https") or not parsed.host:
+        raise CheckFailed("invalid_url")
+    return text
+
+
+def unique_id_for(url: str, user_id: int) -> str:
+    """Return ``<host>-<user id>``, with ``:port`` when the port isn't the scheme's default."""
+    return f"{URL(url).host_port_subcomponent}-{user_id}"
+
+
+async def check_tandoor(hass: HomeAssistant, url: str, token: str) -> TandoorAccount:
+    """Run the setup checks against Tandoor; raise CheckFailed with the form error key."""
+    client = TandoorClient(async_get_clientsession(hass), url, token)
+    try:
+        space = await client.get_user_space()
+        preference = await client.get_user_preference()
+    except TandoorAuthError as err:
+        raise CheckFailed("invalid_auth") from err
+    except TandoorConnectionError as err:
+        LOGGER.debug("Can't reach Tandoor at %s: %s", url, err)
+        raise CheckFailed("cannot_connect") from err
+    except TandoorError as err:
+        LOGGER.debug("Unexpected reply from %s: %s", url, err)
+        raise CheckFailed("not_tandoor") from err
+
+    if preference.shopping_add_onhand:
+        raise CheckFailed("add_onhand_on")
+    if space.household is None:
+        raise CheckFailed("no_household")
+
+    try:
+        await client.get_inventory_locations()
+    except TandoorAuthError as err:
+        raise CheckFailed("no_pantry_access") from err
+    except TandoorConnectionError as err:
+        raise CheckFailed("cannot_connect") from err
+    except TandoorError as err:
+        raise CheckFailed("not_tandoor") from err
+
+    return TandoorAccount(
+        user_id=space.user_id,
+        username=space.username,
+        display_name=space.display_name,
+        household=space.household.name,
+    )
+
+
+async def _checked(
+    hass: HomeAssistant, url: str, token: str, errors: dict[str, str]
+) -> TandoorAccount | None:
+    """Run the checks, putting any failure into ``errors``; unexpected errors become "unknown"."""
+    try:
+        return await check_tandoor(hass, url, token)
+    except CheckFailed as err:
+        errors["base"] = err.error
+    except Exception:  # noqa: BLE001  (any surprise becomes "unknown" on the form)
+        LOGGER.exception("Unexpected error while checking Tandoor")
+        errors["base"] = "unknown"
+    return None
 
 
 class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Tandoor Groceries."""
+    """Set up Tandoor Groceries: Tandoor's address and an API token."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(config_entry: ConfigEntry) -> TandoorGroceriesOptionsFlow:
+        """Return the options flow."""
+        return TandoorGroceriesOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Stop: setup is not available yet."""
-        return self.async_abort(reason="not_ready")
+        """Ask for the address and the token, and check them."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input[CONF_API_TOKEN].strip()
+            try:
+                url = normalize_url(user_input[CONF_URL])
+            except CheckFailed as err:
+                errors["base"] = err.error
+            else:
+                account = await _checked(self.hass, url, token, errors)
+                if account is not None:
+                    await self.async_set_unique_id(unique_id_for(url, account.user_id))
+                    self._abort_if_unique_id_configured()
+                    return self.async_create_entry(
+                        title=f"{account.display_name} ({account.household})",
+                        data={
+                            CONF_URL: url,
+                            CONF_API_TOKEN: token,
+                            CONF_USER_ID: account.user_id,
+                            CONF_USERNAME: account.username,
+                        },
+                    )
+
+        url_default = (user_input or {}).get(CONF_URL, DEFAULT_URL)
+        return self.async_show_form(
+            step_id="user",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_URL, default=url_default): _URL_SELECTOR,
+                    probatio.Required(probatio.Secret(CONF_API_TOKEN)): _TOKEN_SELECTOR,
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """Tandoor refused the token: ask for a new one."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new token for the same Tandoor user, and check it."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input[CONF_API_TOKEN].strip()
+            account = await _checked(self.hass, entry.data[CONF_URL], token, errors)
+            if account is not None:
+                if account.user_id != entry.data[CONF_USER_ID]:
+                    return self.async_abort(reason="wrong_account")
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={CONF_API_TOKEN: token, CONF_USERNAME: account.username},
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_API_TOKEN)): _TOKEN_SELECTOR}
+            ),
+            errors=errors,
+            description_placeholders={
+                "username": entry.data.get(CONF_USERNAME, ""),
+                "url": entry.data[CONF_URL],
+            },
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change Tandoor's address; the token stays and must work there for the same user."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                url = normalize_url(user_input[CONF_URL])
+            except CheckFailed as err:
+                errors["base"] = err.error
+            else:
+                account = await _checked(self.hass, url, entry.data[CONF_API_TOKEN], errors)
+                if account is not None:
+                    if account.user_id != entry.data[CONF_USER_ID]:
+                        return self.async_abort(reason="wrong_account")
+                    return self.async_update_reload_and_abort(
+                        entry, data_updates={CONF_URL: url}
+                    )
+
+        url_default = (user_input or entry.data)[CONF_URL]
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_URL, default=url_default): _URL_SELECTOR}
+            ),
+            errors=errors,
+            description_placeholders={"username": entry.data.get(CONF_USERNAME, "")},
+        )
+
+
+class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
+    """Options: how often the shopping list is read. Saving them reloads the integration."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show and save the options."""
+        if user_input is not None:
+            return self.async_create_entry(
+                data={CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL])}
+            )
+
+        current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_SCAN_INTERVAL, default=current): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_SCAN_INTERVAL,
+                            max=MAX_SCAN_INTERVAL,
+                            step=1,
+                            mode=NumberSelectorMode.BOX,
+                            unit_of_measurement="s",
+                        )
+                    ),
+                }
+            ),
+        )
