@@ -55,12 +55,24 @@
       "init": {
         "title": "Tandoor Groceries options",
         "data": {
-          "scan_interval": "Read the shopping list every"
+          "scan_interval": "Read the shopping list every",
+          "count_unit": "Count unit",
+          "default_location": "Default Pantry place",
+          "counted_locations": "Pantry places that count"
         },
         "data_description": {
-          "scan_interval": "Seconds, from 30 to 300. Each read asks only for what changed; every tenth read reads the whole list, which also catches lines deleted in Tandoor."
+          "scan_interval": "Seconds, from 30 to 300. Each read asks only for what changed; every tenth read reads the whole list, which also catches lines deleted in Tandoor.",
+          "count_unit": "The Tandoor unit for things you count, such as 3 onions. A shopping line with no unit is compared with Pantry entries in this unit, and amounts in it show without the unit name. Choose one of Tandoor's units or type another.",
+          "default_location": "Where \"Book into the Pantry\" puts things when it is given no place.",
+          "counted_locations": "Only what is in these places is taken off the shopping list. Choose none to count every place of your household."
         }
       }
+    },
+    "error": {
+      "count_unit_empty": "Choose a count unit, or type one."
+    },
+    "abort": {
+      "not_loaded": "Tandoor Groceries isn't connected to Tandoor right now, so the options can't list Tandoor's units and Pantry places. Try again once it has connected."
     }
   },
   "entity": {

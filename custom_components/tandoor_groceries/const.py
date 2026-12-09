@@ -21,6 +21,12 @@ CONF_USERNAME: Final = "username"
 DEFAULT_SCAN_INTERVAL: Final = 60
 MIN_SCAN_INTERVAL: Final = 30
 MAX_SCAN_INTERVAL: Final = 300
+# Options for the Pantry (PLAN.md 3.2): the count unit (a unit name, default COUNT_UNIT), the
+# Pantry place things are booked into when none is given (a place id, or None), and the places
+# whose entries are taken off the list (place ids; empty means all of our household's).
+CONF_COUNT_UNIT: Final = "count_unit"
+CONF_DEFAULT_LOCATION: Final = "default_location"
+CONF_COUNTED_LOCATIONS: Final = "counted_locations"
 
 # Polling (PLAN.md 3.3). Every FULL_READ_EVERY-th shopping-list read is a full read, which
 # catches deleted entries; the others ask only for entries changed since the cursor: Tandoor's
@@ -45,8 +51,8 @@ PAGE_SIZE: Final = 200
 # Tandoor returns at most this many shopping-list entries (ShoppingListEntryViewSet slices at 1000).
 SHOPPING_LIST_CAP: Final = 1000
 
-# The Tandoor unit for counted things. A Pantry entry must have a unit, so "3 onions" with no unit
-# on the shopping list is the same as 3 "piece" in the Pantry.
+# The Tandoor unit for counted things, unless the options name another. A Pantry entry must have a
+# unit, so "3 onions" with no unit on the shopping list is the same as 3 "piece" in the Pantry.
 COUNT_UNIT: Final = "piece"
 
 # Seconds before a single request to Tandoor gives up.

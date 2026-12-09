@@ -19,6 +19,12 @@ stays the same when the address changes through Reconfigure, so entity ids never
 Reauth asks for a new token only; Reconfigure for a new address only. Both run the same checks,
 and a token that belongs to a different Tandoor user shows "wrong_account" on the form, which
 stays open for another try.
+
+The options (Configure) are the poll interval, the count unit (one of Tandoor's units, or any
+name typed in), the default Pantry place and the places that count (our household's places
+only). Saving replaces all options, so every key is written each time; place ids are stored as
+numbers. The units and places come from what the integration last read, so the options need
+the entry to be running.
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ from typing import Any, override
 import probatio
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -41,6 +48,10 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -48,6 +59,9 @@ from homeassistant.helpers.selector import (
 from yarl import URL
 
 from .const import (
+    CONF_COUNT_UNIT,
+    CONF_COUNTED_LOCATIONS,
+    CONF_DEFAULT_LOCATION,
     CONF_USER_ID,
     CONF_USERNAME,
     DEFAULT_SCAN_INTERVAL,
@@ -57,6 +71,7 @@ from .const import (
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
 )
+from .options import PantryOptions
 from .tandoor.api import (
     TandoorAuthError,
     TandoorClient,
@@ -295,23 +310,52 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
-    """Options: how often the shopping list is read. Saving them reloads the integration."""
+    """Options: poll interval, count unit and Pantry places. Saving them reloads the integration."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show and save the options."""
-        if user_input is not None:
-            return self.async_create_entry(
-                data={CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL])}
-            )
+        """Show and save the options; every key is written, as saving replaces them all."""
+        entry = self.config_entry
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        pantry = entry.runtime_data.pantry.data
+        places = {loc.id: loc.name for loc in pantry.locations} if pantry else {}
+        units = sorted({unit.name for unit in pantry.units}, key=str.casefold) if pantry else []
 
-        current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            count_unit = " ".join(str(user_input.get(CONF_COUNT_UNIT) or "").split())
+            if not count_unit:
+                errors[CONF_COUNT_UNIT] = "count_unit_empty"
+            else:
+                default = user_input.get(CONF_DEFAULT_LOCATION)
+                return self.async_create_entry(
+                    data={
+                        CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
+                        CONF_COUNT_UNIT: count_unit,
+                        CONF_DEFAULT_LOCATION: int(default) if default else None,
+                        CONF_COUNTED_LOCATIONS: sorted(
+                            int(place) for place in user_input.get(CONF_COUNTED_LOCATIONS) or ()
+                        ),
+                    }
+                )
+
+        current = PantryOptions.from_options(entry.options)
+        interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        if current.count_unit not in units:
+            units.append(current.count_unit)
+        place_options = [
+            SelectOptionDict(value=str(place_id), label=name) for place_id, name in places.items()
+        ]
+        # Places deleted in Tandoor since they were chosen are left out of the suggestions.
+        default = current.default_location if current.default_location in places else None
+        counted = [str(place) for place in sorted(current.counted_locations) if place in places]
         return self.async_show_form(
             step_id="init",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(CONF_SCAN_INTERVAL, default=current): NumberSelector(
+                    probatio.Required(CONF_SCAN_INTERVAL, default=interval): NumberSelector(
                         NumberSelectorConfig(
                             min=MIN_SCAN_INTERVAL,
                             max=MAX_SCAN_INTERVAL,
@@ -320,6 +364,34 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                             unit_of_measurement="s",
                         )
                     ),
+                    probatio.Required(
+                        CONF_COUNT_UNIT, default=current.count_unit
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=units,
+                            custom_value=True,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            sort=False,
+                        )
+                    ),
+                    probatio.Optional(
+                        CONF_DEFAULT_LOCATION,
+                        description={"suggested_value": str(default) if default else None},
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=place_options, mode=SelectSelectorMode.DROPDOWN
+                        )
+                    ),
+                    probatio.Optional(
+                        CONF_COUNTED_LOCATIONS, description={"suggested_value": counted}
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=place_options,
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    ),
                 }
             ),
+            errors=errors,
         )

@@ -43,13 +43,17 @@ def test_no_text_holds_a_url() -> None:
 def test_every_flow_error_and_abort_has_text() -> None:
     source = (COMPONENT / "config_flow.py").read_text()
     used_errors = set(re.findall(r'CheckFailed\("(\w+)"\)', source)) | {"unknown"}
+    options_errors = set(re.findall(r'errors\[\w+\] = "(\w+)"', source))
     used_aborts = set(re.findall(r'async_abort\(reason="(\w+)"\)', source)) | {
         "already_configured"
     }
-    config = load("strings.json")["config"]
+    strings = load("strings.json")
+    config, options = strings["config"], strings["options"]
 
+    assert "count_unit_empty" in options_errors  # the pattern still finds them
     assert used_errors <= set(config["error"])
-    assert used_aborts <= set(config["abort"])
+    assert options_errors <= set(options["error"])
+    assert used_aborts <= set(config["abort"]) | set(options["abort"])
 
 
 def _keys(module: object) -> set[str]:

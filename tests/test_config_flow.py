@@ -475,34 +475,189 @@ async def test_reconfigure_cannot_connect(
 
 # -- options --------------------------------------------------------------------------------
 
+ALL_OPTIONS = {CONF_SCAN_INTERVAL, "count_unit", "default_location", "counted_locations"}
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_options_poll_interval(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
-    config_entry.add_to_hass(hass)
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+async def open_options(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    """Set the entry up against the fake Tandoor and open its options form."""
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    assert result["data_schema"]({})[CONF_SCAN_INTERVAL] == 60
+    return result
+
+
+def with_options(entry: MockConfigEntry, options: dict) -> MockConfigEntry:
+    """The same entry, saved earlier with these options."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=entry.title,
+        unique_id=entry.unique_id,
+        data=dict(entry.data),
+        options=options,
+    )
+
+
+def field(result: dict, name: str) -> tuple[object, object]:
+    """The form field ``name``: (its marker, its selector)."""
+    for marker, selector in result["data_schema"].schema.items():
+        if str(marker) == name:
+            return marker, selector
+    raise KeyError(name)
+
+
+async def test_options_form_offers_our_places_and_tandoors_units(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    result = await open_options(hass, config_entry)
+
+    assert result["data_schema"]({}) == {CONF_SCAN_INTERVAL: 60, "count_unit": "piece"}
+    _, unit = field(result, "count_unit")
+    assert unit.config["custom_value"] is True
+    assert unit.config["options"] == sorted(u["name"] for u in tandoor.units)
+    for name in ("default_location", "counted_locations"):
+        _, places = field(result, name)
+        # Our household's places only: not next door's fridge.
+        assert places.config["options"] == [
+            {"value": "1", "label": "Fridge"},
+            {"value": "2", "label": "Freezer"},
+            {"value": "3", "label": "Cupboard"},
+        ]
+    assert field(result, "counted_locations")[1].config["multiple"] is True
+
+
+async def test_options_every_key_written(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    result = await open_options(hass, config_entry)
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SCAN_INTERVAL: 120}
+        result["flow_id"],
+        {
+            CONF_SCAN_INTERVAL: 120,
+            "count_unit": "tin",
+            "default_location": "3",
+            "counted_locations": ["3", "1"],
+        },
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {CONF_SCAN_INTERVAL: 120}
+    # Select values are strings; they are stored as numbers.
+    assert config_entry.options == {
+        CONF_SCAN_INTERVAL: 120,
+        "count_unit": "tin",
+        "default_location": 3,
+        "counted_locations": [1, 3],
+    }
+    assert config_entry.state is ConfigEntryState.LOADED  # reloaded with them
+
+
+async def test_options_left_empty_are_still_written(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    """Saving replaces every option: earlier places go when they are cleared on the form."""
+    config_entry = with_options(config_entry, {"default_location": 1, "counted_locations": [1]})
+    result = await open_options(hass, config_entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCAN_INTERVAL: 60, "count_unit": "piece"}
+    )
+
+    assert set(config_entry.options) == ALL_OPTIONS
+    assert config_entry.options == {
+        CONF_SCAN_INTERVAL: 60,
+        "count_unit": "piece",
+        "default_location": None,
+        "counted_locations": [],
+    }
+
+
+async def test_options_suggest_what_is_saved(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    config_entry = with_options(
+        config_entry,
+        {
+            CONF_SCAN_INTERVAL: 90,
+            "count_unit": "pc",
+            "default_location": 2,
+            # 9 was deleted in Tandoor since: it isn't suggested again.
+            "counted_locations": [1, 9],
+        },
+    )
+    result = await open_options(hass, config_entry)
+
+    assert result["data_schema"]({}) == {CONF_SCAN_INTERVAL: 90, "count_unit": "pc"}
+    assert "pc" in field(result, "count_unit")[1].config["options"]  # a typed-in unit stays
+    assert field(result, "default_location")[0].description == {"suggested_value": "2"}
+    assert field(result, "counted_locations")[0].description == {"suggested_value": ["1"]}
+
+
+async def test_options_take_a_typed_count_unit(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    result = await open_options(hass, config_entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCAN_INTERVAL: 60, "count_unit": "  pcs "}
+    )
+
+    assert config_entry.options["count_unit"] == "pcs"
+
+
+async def test_options_refuse_an_empty_count_unit(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    result = await open_options(hass, config_entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCAN_INTERVAL: 60, "count_unit": " "}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"count_unit": "count_unit_empty"}
+
+
+async def test_options_refuse_a_place_of_another_household(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    result = await open_options(hass, config_entry)
+
+    for value in ({"default_location": "4"}, {"counted_locations": ["1", "4"]}):
+        with pytest.raises(InvalidData):
+            await hass.config_entries.options.async_configure(
+                result["flow_id"], {CONF_SCAN_INTERVAL: 60, "count_unit": "piece"} | value
+            )
 
 
 @pytest.mark.parametrize("seconds", [10, 301])
 async def test_options_poll_interval_out_of_range(
-    hass: HomeAssistant, config_entry: MockConfigEntry, seconds: int
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry, seconds: int
 ) -> None:
-    config_entry.add_to_hass(hass)
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await open_options(hass, config_entry)
 
     with pytest.raises(InvalidData):
         await hass.config_entries.options.async_configure(
-            result["flow_id"], {CONF_SCAN_INTERVAL: seconds}
+            result["flow_id"], {CONF_SCAN_INTERVAL: seconds, "count_unit": "piece"}
         )
+
+
+async def test_options_need_the_entry_running(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    """Units and places come from the last read: without one there is nothing to choose from."""
+    tandoor.status["/api/user-space/all_personal/"] = 500  # setup is retried later
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
 
 
 # -- Tandoor's own Home Assistant connector (checked after setup, then hourly) -------------------
