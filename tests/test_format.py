@@ -98,6 +98,16 @@ def test_summary_and_description_check_units() -> None:
     )
 
 
+def test_check_units_shows_the_count_unit_as_a_bare_number() -> None:
+    lines = merge([entry(1, FLOUR, 200, G)], [stock(1, FLOUR, 2, PIECE)], today=TODAY)
+    assert format_description(lines) == "Need 200 g · Pantry has 2"
+    # With another count unit, "piece" is a unit like any other.
+    lines = merge(
+        [entry(1, FLOUR, 200, G)], [stock(1, FLOUR, 2, PIECE)], today=TODAY, count_unit="pc"
+    )
+    assert format_description(lines, count_unit="pc") == "Need 200 g · Pantry has 2 piece"
+
+
 def test_summary_several_units() -> None:
     assert text([entry(1, FLOUR, 500, G), entry(2, FLOUR, 1, CUP)])[0] == "Flour — 1 cup + 500 g"
     # With the Pantry, each unit says how it stands.

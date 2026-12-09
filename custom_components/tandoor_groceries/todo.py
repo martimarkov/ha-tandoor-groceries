@@ -9,10 +9,15 @@ list is read again straight after. A token known to be read-only (its scope, rea
 none of these.
 
 It follows three coordinators: the shopping list (every 60 s), the Pantry (every 5 minutes)
-and the token (daily, for its scope).
+and the token (daily, for its scope). The Pantry counts as the options say: in the count unit,
+and only in the places chosen there (shopping/items.py ``current_items``). The coordinators only
+tell the list when something changed, so it is also redrawn just after midnight, when a Pantry
+entry that expired the day before stops counting.
 """
 
 from __future__ import annotations
+
+from datetime import datetime
 
 from homeassistant.components.todo import (
     TodoItem,
@@ -24,14 +29,12 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .coordinator import ShoppingCoordinator, TandoorConfigEntry
-from .shopping.items import FoodItem, food_items
-from .shopping.merge import merge
-from .writer import ShoppingWriter
+from .coordinator import ShoppingCoordinator, TandoorConfigEntry, shown_items
+from .shopping.items import FoodItem
 
 # Coordinators do the reading. Writes go through ShoppingWriter, which runs one at a time itself.
 PARALLEL_UPDATES = 0
@@ -61,9 +64,10 @@ class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity
     def __init__(self, hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
         """Show the entry's shopping list and Pantry."""
         super().__init__(entry.runtime_data.shopping)
+        self._entry = entry
         self._pantry = entry.runtime_data.pantry
         self._token = entry.runtime_data.token
-        self._writer = ShoppingWriter(hass, entry, lambda: self.items)
+        self._writer = entry.runtime_data.writer
         assert entry.unique_id is not None
         self._attr_unique_id = f"{entry.unique_id}-shopping_list"
         self._attr_device_info = DeviceInfo(
@@ -86,10 +90,13 @@ class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity
         return WRITE_FEATURES
 
     async def async_added_to_hass(self) -> None:
-        """Also follow the Pantry and the token."""
+        """Also follow the Pantry and the token, and redraw just after midnight."""
         await super().async_added_to_hass()
         self.async_on_remove(self._pantry.async_add_listener(self._handle_coordinator_update))
         self.async_on_remove(self._token.async_add_listener(self._handle_coordinator_update))
+        self.async_on_remove(
+            async_track_time_change(self.hass, self._new_day, hour=0, minute=0, second=5)
+        )
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
         """Add a typed item to Tandoor's list: "2 milk", "500 g flour", "Flour — 2 kg"."""
@@ -111,16 +118,14 @@ class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity
         self._update_items()
         super()._handle_coordinator_update()
 
+    @callback
+    def _new_day(self, _now: datetime) -> None:
+        """A new day: Pantry entries that expired yesterday stop counting."""
+        self._update_items()
+        self.async_write_ha_state()
+
     def _update_items(self) -> None:
-        shopping = self.coordinator.data
-        pantry = self._pantry.data
-        lines = merge(
-            shopping.entries if shopping else (),
-            pantry.entries if pantry else (),
-            today=dt_util.now().date(),
-            household_id=pantry.household_id if pantry else None,
-        )
-        self.items = food_items(lines, tz=dt_util.get_default_time_zone())
+        self.items = shown_items(self._entry)
         self._attr_todo_items = [
             TodoItem(
                 uid=item.uid,

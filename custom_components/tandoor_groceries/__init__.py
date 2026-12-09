@@ -32,10 +32,12 @@ from .coordinator import (
     TandoorConfigEntry,
     TandoorData,
     TokenCoordinator,
+    shown_items,
 )
 from .issues import async_check_add_onhand, async_check_connector
 from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
+from .writer import ShoppingWriter
 
 PLATFORMS: list[Platform] = [Platform.TODO]
 
@@ -85,6 +87,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         shopping=shopping,
         pantry=pantry,
         token=token_coordinator,
+        # The writer acts only on the items the list shows now (shown_items), also when the
+        # to-do list is disabled and an action asks for the change.
+        writer=ShoppingWriter(hass, entry, lambda: shown_items(entry)),
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

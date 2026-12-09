@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
@@ -48,6 +49,7 @@ from .const import (
     TOKEN_INTERVAL,
 )
 from .issues import set_list_full, set_token_read_only
+from .shopping.items import FoodItem, current_items
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .tandoor.models import (
     AccessToken,
@@ -59,6 +61,9 @@ from .tandoor.models import (
     UserSpace,
 )
 
+if TYPE_CHECKING:
+    from .writer import ShoppingWriter
+
 
 @dataclass
 class TandoorData:
@@ -69,9 +74,21 @@ class TandoorData:
     shopping: ShoppingCoordinator
     pantry: PantryCoordinator
     token: TokenCoordinator
+    writer: ShoppingWriter
+    """Sends every change to Tandoor, one at a time: from the to-do list and from the actions."""
 
 
 type TandoorConfigEntry = ConfigEntry[TandoorData]
+
+
+def shown_items(entry: TandoorConfigEntry) -> list[FoodItem]:
+    """The to-do items as the list shows them now; changes and actions may act only on these."""
+    return current_items(
+        entry.runtime_data,
+        entry.options,
+        today=dt_util.now().date(),
+        tz=dt_util.get_default_time_zone(),
+    )
 
 
 def _update_failed(err: TandoorError) -> UpdateFailed:

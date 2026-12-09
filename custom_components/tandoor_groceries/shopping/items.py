@@ -14,17 +14,27 @@ first id to the second.
 
 Each item keeps the entries it shows, with their ``updated_at`` (the snapshot): writing back
 (milestone A3) acts on exactly those entries and no others.
+
+``current_items`` builds the items from what the coordinators last read and the entry's Pantry
+options (options.py). The to-do list shows them, and the writer and the actions act on them, so
+both always see the same items.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import date, datetime, tzinfo
+from typing import TYPE_CHECKING, Any
 
+from ..const import COUNT_UNIT
+from ..options import PantryOptions
 from ..tandoor.models import Food, ShoppingEntry
 from .format import format_description, format_summary
-from .merge import ShoppingLine, by_food
+from .merge import ShoppingLine, by_food, merge
+
+if TYPE_CHECKING:
+    from ..coordinator import TandoorData
 
 
 def item_uid(food_id: int, checked: bool) -> str:
@@ -63,10 +73,13 @@ class FoodItem:
         return max(times, default=None)
 
 
-def food_items(lines: Iterable[ShoppingLine], *, tz: tzinfo | None = None) -> list[FoodItem]:
+def food_items(
+    lines: Iterable[ShoppingLine], *, tz: tzinfo | None = None, count_unit: str = COUNT_UNIT
+) -> list[FoodItem]:
     """Return one item per food and state, in ``merge``'s order (by food name, open first).
 
-    ``tz`` is the time zone for the meal days in descriptions.
+    ``tz`` is the time zone for the meal days in descriptions; ``count_unit`` is the unit whose
+    amounts show as bare numbers.
     """
     items = []
     for (food_id, checked), food_lines in by_food(lines).items():
@@ -76,8 +89,30 @@ def food_items(lines: Iterable[ShoppingLine], *, tz: tzinfo | None = None) -> li
                 food=food_lines[0].food,
                 checked=checked,
                 summary=format_summary(food_lines),
-                description=format_description(food_lines, tz=tz),
+                description=format_description(food_lines, tz=tz, count_unit=count_unit),
                 lines=tuple(food_lines),
             )
         )
     return items
+
+
+def current_items(
+    data: TandoorData, options: Mapping[str, Any], *, today: date, tz: tzinfo | None = None
+) -> list[FoodItem]:
+    """The items as the to-do list shows them now: the last reads, merged under the options.
+
+    The Pantry counts with the options' count unit and only in the places chosen there (all of
+    our household's when none are). ``today`` decides which Pantry entries have expired.
+    """
+    settings = PantryOptions.from_options(options)
+    shopping = data.shopping.data
+    pantry = data.pantry.data
+    lines = merge(
+        shopping.entries if shopping else (),
+        pantry.entries if pantry else (),
+        today=today,
+        count_unit=settings.count_unit,
+        household_id=pantry.household_id if pantry else None,
+        location_ids=settings.location_ids,
+    )
+    return food_items(lines, tz=tz, count_unit=settings.count_unit)
