@@ -27,7 +27,12 @@ from urllib.parse import quote
 import aiohttp
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_TOKEN, CONF_SCAN_INTERVAL, CONF_URL
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_API_TOKEN,
+    CONF_SCAN_INTERVAL,
+    CONF_URL,
+)
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry
 from yarl import URL
