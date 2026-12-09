@@ -8,8 +8,9 @@ dropped; unknown stock (``null``) is kept and flagged. The rest are ranked by:
 1. word overlap with the query (the food's name, or its search hint): the share of the
    query's words found in the product's name, with simple plurals folded ("onion" matches
    "Onions", "tomato" matches "Tomatoes");
-2. how little would be left over at the needed amount (a candidate whose packs can't be
-   counted against the need comes after every one that can);
+2. how little would be left over at the needed amount, to the nearest 5% of the need, so
+   that labels such as "1.13L" and "1.136L" for the same 2-pint bottle don't decide it (a
+   candidate whose packs can't be counted against the need comes after every one that can);
 3. price per unit of the need (per g, ml, piece or item; per pack content when the amount is 0);
 4. the shop's own order.
 
@@ -77,8 +78,10 @@ _NEED_UNITS: dict[str, tuple[NeedKind, float]] = {
 # Words that say nothing about the product.
 _STOPWORDS = frozenset({"a", "and", "in", "of", "the", "with"})
 _WORD = re.compile(r"[a-z0-9]+")
-# Leftovers and needs are compared to this many decimals, so float noise can't decide a rank.
+# Pack counts are worked out to this many decimals, so float noise can't add a pack.
 _PLACES = 6
+# Leftovers are ranked in steps of this share of the need.
+_LEFTOVER_STEP = 0.05
 
 
 class Flag(StrEnum):
@@ -254,14 +257,22 @@ def _unit_cost(m: Match, need: Need) -> float:
     return price
 
 
+def _leftover_rank(m: Match, need: Need) -> tuple[bool, int]:
+    """Countable before uncountable, then the leftover in steps of 5% of the need."""
+    if m.leftover is None:
+        return True, 0
+    if need.amount <= 0:
+        return False, 0
+    return False, round(m.leftover / need.amount / _LEFTOVER_STEP)
+
+
 def rank(query: str, need: Need, candidates: Iterable[Product]) -> list[Match]:
     """Return the usable candidates as matches, best first."""
     matches = [(i, match(p, need, query)) for i, p in enumerate(candidates) if usable(p)]
     matches.sort(
         key=lambda im: (
             -im[1].score,
-            im[1].leftover is None,
-            im[1].leftover or 0.0,
+            _leftover_rank(im[1], need),
             _unit_cost(im[1], need),
             im[0],
         )

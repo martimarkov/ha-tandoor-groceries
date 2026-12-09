@@ -143,6 +143,18 @@ def test_an_amount_of_0_is_1_pack() -> None:
     assert chosen.flags == {Flag.NEW}
 
 
+def test_near_equal_leftovers_go_by_price_per_unit() -> None:
+    # 2 litres: the 4 pints leave 272 ml over; two "1.13L" whole milks would leave 260 ml.
+    # That 12 ml is label noise, so the cheapest per litre wins.
+    chosen, alternatives = choose("milk", need_for(2, "l"), search("milk"))
+
+    assert chosen is not None
+    assert (chosen.product.product_uid, chosen.qty) == ("fake-milk-4pt", 1)
+    assert [(m.product.product_uid, m.qty) for m in alternatives] == [
+        ("fake-milk-2pt", 2), ("fake-whole-milk-2pt", 2), ("fake-milk-1pt", 4),
+    ]
+
+
 def test_more_than_6_packs_is_flagged() -> None:
     chosen, _ = choose("butter", need_for(2, "kg"), search("butter"))
 
