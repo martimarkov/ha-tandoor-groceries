@@ -1,4 +1,7 @@
-"""The action tandoor_groceries.refresh: read the whole list and the Pantry now."""
+"""The actions: refresh reads the whole list and the Pantry now; all exist before any entry.
+
+have_it and set_on_hand are tested in test_onhand.py, book_in in test_book_in.py.
+"""
 
 from __future__ import annotations
 
@@ -43,6 +46,13 @@ async def test_registered_without_any_entry(hass: HomeAssistant) -> None:
     assert hass.services.has_service(DOMAIN, "refresh")
     with pytest.raises(ServiceValidationError):
         await refresh(hass)
+    for service, data in (
+        ("have_it", {"item_id": "food-8"}),
+        ("set_on_hand", {"food_id": 8, "on_hand": True}),
+    ):
+        assert hass.services.has_service(DOMAIN, service)
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(DOMAIN, service, data, blocking=True)
 
 
 @pytest.mark.parametrize("with_id", [True, False], ids=["entry", "all"])

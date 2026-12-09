@@ -6,11 +6,13 @@ Setting up a config entry:
    starts reauth; an unreachable Tandoor makes Home Assistant retry later;
 2. reads the shopping list in full, the Pantry, and our token's expiry and scope
    (coordinator.py); the token is read again daily, raising a notice if it can only read;
-3. sets up the platforms;
-4. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
+3. loads the list of foods Home Assistant marked on hand (onhand.py);
+4. sets up the platforms;
+5. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
-The action ``tandoor_groceries.refresh`` (services.py) is registered once, in ``async_setup``.
+The actions (services.py) are registered once, in ``async_setup``. Removing the config entry
+also deletes its on-hand list.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from .coordinator import (
     shown_items,
 )
 from .issues import async_check_add_onhand, async_check_connector
+from .onhand import OnHandStore
 from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .writer import ShoppingWriter
@@ -80,6 +83,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
     await pantry.async_config_entry_first_refresh()
     # The token's expiry is nice to know, but must not hold up setup.
     await token_coordinator.async_refresh()
+    onhand = OnHandStore(hass, entry.entry_id)
+    await onhand.async_load()
 
     entry.runtime_data = TandoorData(
         client=client,
@@ -90,6 +95,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         # The writer acts only on the items the list shows now (shown_items), also when the
         # to-do list is disabled and an action asks for the change.
         writer=ShoppingWriter(hass, entry, lambda: shown_items(entry)),
+        onhand=onhand,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -117,3 +123,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
+    """The config entry was deleted: delete its on-hand list too (Tandoor keeps its on hand)."""
+    await OnHandStore(hass, entry.entry_id).async_remove()

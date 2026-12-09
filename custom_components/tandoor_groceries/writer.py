@@ -1,6 +1,8 @@
-"""Sending edits from the to-do list to Tandoor, under the conflict rules (PLAN.md 3.5).
+"""Sending changes to Tandoor: edits from the to-do list under the conflict rules (PLAN.md 3.5),
+and the actions "We have it" and "Need it again" (3.6).
 
-shopping/edits.py decides *what* to send; this module sends it, one edit at a time:
+shopping/edits.py decides *what* to send for a to-do edit; this module sends it, one change at a
+time:
 
 1. **Only items shown.** The item must be among the to-do list's current items, otherwise the
    edit is refused with "Changed in Tandoor, look again". Only the entries in the item's
@@ -17,12 +19,22 @@ shopping/edits.py decides *what* to send; this module sends it, one edit at a ti
    otherwise the token can only read, and the notice ``token_read_only`` is raised.
 
 Edits run one after another (a lock), so a second edit plans from what the first left.
+
+The actions follow the same rules, under the same lock:
+
+- ``async_have_it`` ("We have it"): the on-hand guard (rule 3), then the food's open entries
+  shown on the list are deleted, then the food is set on hand in Tandoor for the household
+  (``food/batch_update``), then the on-hand store (onhand.py) records it; the list is read again.
+- ``async_set_on_hand``: the on-hand guard, then on hand set or cleared for the food (with
+  ``on_hand`` false, this is "Need it again"), then the store follows.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -46,7 +58,7 @@ from .shopping.edits import (
     plan_delete,
     plan_update,
 )
-from .shopping.items import FoodItem
+from .shopping.items import FoodItem, item_uid
 from .tandoor.api import (
     TandoorAuthError,
     TandoorClient,
@@ -54,12 +66,18 @@ from .tandoor.api import (
     TandoorNotFoundError,
     TandoorWriteDenied,
 )
+from .tandoor.models import Food
 
 CHANGED_IN_TANDOOR = "changed_in_tandoor"
 ADD_ONHAND_ON = "add_onhand_on"
 TOKEN_READ_ONLY = "token_read_only"
 WRITE_FAILED = "write_failed"
 AUTH_FAILED = "auth_failed"
+NOT_AN_OPEN_ITEM = "not_an_open_item"
+FOOD_NOT_FOUND = "food_not_found"
+
+# An open item's id (shopping/items.py): "food-12". Ticked ones end in "-done".
+_OPEN_ITEM_RE = re.compile(r"^food-(\d+)$")
 
 
 class _Stale(Exception):
@@ -107,6 +125,80 @@ class ShoppingWriter:
             items = [self._item(uid) for uid in uids]
             await self._run(plan_delete(items), items)
 
+    # -- on hand ------------------------------------------------------------------------------
+
+    async def async_have_it(
+        self, *, item_id: str | None = None, food_id: int | None = None
+    ) -> Food:
+        """"We have it": delete the food's open entries, set it on hand, and remember that.
+
+        ``item_id`` is an open item on the list ("food-12"); ``food_id`` a food, whose open
+        item, if the list shows one, goes too. Returns the food.
+        """
+        async with self._lock:
+            item: FoodItem | None = None
+            if item_id is not None:
+                if not (match := _OPEN_ITEM_RE.match(item_id)):
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key=NOT_AN_OPEN_ITEM,
+                        translation_placeholders={"item": item_id},
+                    )
+                item = self._item(item_id)
+                food_id = int(match.group(1))
+            elif food_id is not None:
+                uid = item_uid(food_id, False)
+                item = next((shown for shown in self._shown() if shown.uid == uid), None)
+            if food_id is None:
+                raise ValueError("have_it needs an item or a food")
+            plan = plan_delete([item]) if item is not None else None
+
+            async with self._sending("have it", full_read=True):
+                food = item.food if item is not None else await self._food(food_id)
+                await self._check_add_onhand_off()
+                if plan is not None:
+                    await self._send(plan.operations)
+                await self._client.set_food_on_hand([food.id], True)
+                self._wrote()
+                await self._entry.runtime_data.onhand.async_mark(food.id, food.name)
+            return food
+
+    async def async_set_on_hand(
+        self, *, on_hand: bool, food_id: int | None = None, food_name: str | None = None
+    ) -> Food:
+        """Set or clear the food's on hand in Tandoor, and add it to or take it from the store.
+
+        The food is given by id, or by its name or plural (ignoring case). Returns the food.
+        """
+        async with self._lock:
+            async with self._sending("on hand", full_read=False):
+                food = await self._food(food_id, food_name)
+                await self._check_add_onhand_off()
+                await self._client.set_food_on_hand([food.id], on_hand)
+                self._wrote()
+                store = self._entry.runtime_data.onhand
+                if on_hand:
+                    await store.async_mark(food.id, food.name)
+                else:
+                    await store.async_unmark(food.id)
+            return food
+
+    async def _food(self, food_id: int | None, name: str | None = None) -> Food:
+        """The food with this id, or this name or plural; "not found" is shown to the user."""
+        try:
+            if food_id is not None:
+                return await self._client.get_food(food_id)
+            found = await self._client.find_food(name or "")
+        except TandoorNotFoundError:
+            found = None
+        if found is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key=FOOD_NOT_FOUND,
+                translation_placeholders={"food": str(food_id if food_id is not None else name)},
+            )
+        return found
+
     # -- running a plan -----------------------------------------------------------------------
 
     def _item(self, uid: str) -> FoodItem:
@@ -121,11 +213,21 @@ class ShoppingWriter:
             LOGGER.debug("Nothing to send to Tandoor for this %s", plan.change)
             return
         LOGGER.debug("Sending %s to Tandoor: %s", plan.change, plan.operations)
-        try:
+        async with self._sending(plan.change, full_read=True):
             if plan.rereads:
                 await self._check_unchanged(items)
             await self._check_add_onhand_off()
             await self._send(plan.operations)
+            self._wrote()
+
+    @asynccontextmanager
+    async def _sending(self, change: str, *, full_read: bool) -> AsyncIterator[None]:
+        """Turn Tandoor's answers into what Home Assistant shows, and read the list again after.
+
+        With ``full_read`` the whole shopping list is read again afterwards, whatever happened.
+        """
+        try:
+            yield
         except _Stale as err:
             # A conflict, not a fault: like the refusals, it isn't logged as an error.
             LOGGER.debug("Not sent: %s", err)
@@ -142,17 +244,19 @@ class ShoppingWriter:
         except TandoorAuthError as err:
             self._token_refused(err)
         except TandoorError as err:
-            LOGGER.warning("Tandoor didn't take the %s: %s", plan.change, err)
+            LOGGER.warning("Tandoor didn't take the %s: %s", change, err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key=WRITE_FAILED,
                 translation_placeholders={"error": str(err)},
             ) from err
-        else:
-            # A write went through, so the token can write after all.
-            set_token_read_only(self._hass, self._entry, False)
         finally:
-            await self._entry.runtime_data.shopping.async_full_refresh()
+            if full_read:
+                await self._entry.runtime_data.shopping.async_full_refresh()
+
+    def _wrote(self) -> None:
+        """A write went through, so the token can write after all."""
+        set_token_read_only(self._hass, self._entry, False)
 
     async def _check_unchanged(self, items: Sequence[FoodItem]) -> None:
         """Rule 2: each entry shown is still there, with the same ``updated_at``."""

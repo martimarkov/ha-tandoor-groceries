@@ -2,6 +2,12 @@
   "services": {
     "refresh": {
       "service": "mdi:refresh"
+    },
+    "have_it": {
+      "service": "mdi:check-circle-outline"
+    },
+    "set_on_hand": {
+      "service": "mdi:fridge-outline"
     }
   }
 }

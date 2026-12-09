@@ -62,6 +62,7 @@ from .tandoor.models import (
 )
 
 if TYPE_CHECKING:
+    from .onhand import OnHandStore
     from .writer import ShoppingWriter
 
 
@@ -76,6 +77,8 @@ class TandoorData:
     token: TokenCoordinator
     writer: ShoppingWriter
     """Sends every change to Tandoor, one at a time: from the to-do list and from the actions."""
+    onhand: OnHandStore
+    """The foods Home Assistant marked on hand."""
 
 
 type TandoorConfigEntry = ConfigEntry[TandoorData]

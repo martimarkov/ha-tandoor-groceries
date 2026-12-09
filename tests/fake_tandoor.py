@@ -108,6 +108,7 @@ class FakeTandoor:
         self.batch_updates: list[dict[str, Any]] = []
         self.created_locations: list[dict[str, Any]] = []
         self.renamed_locations: list[tuple[int, str]] = []
+        self._known_foods: dict[int, dict[str, Any]] = {}
         self._next_id = 5000
 
     def register(self, mock: AiohttpClientMocker) -> None:
@@ -163,13 +164,15 @@ class FakeTandoor:
         return None
 
     def foods(self) -> list[dict[str, Any]]:
-        """Every food the fake knows, once each: on the list, created, or in the Pantry."""
-        foods: dict[int, dict[str, Any]] = {}
+        """Every food the fake knows, once each: on the list, created, or in the Pantry.
+
+        Like Tandoor, it keeps a food after its last entry is deleted.
+        """
         for food in [e["food"] for e in self.shopping] + self.created_foods + [
             item["food"] for item in self.inventory if item.get("food")
         ]:
-            foods.setdefault(food["id"], food)
-        return list(foods.values())
+            self._known_foods.setdefault(food["id"], food)
+        return list(self._known_foods.values())
 
     def food(self, food_id: int) -> dict[str, Any]:
         """The food with this id as Tandoor's FoodSerializer writes it (KeyError if unknown)."""
@@ -227,6 +230,7 @@ class FakeTandoor:
         """Answer one request."""
         path = url.path
         method = method.upper()
+        self.foods()  # remember every food before a write can remove its last entry
         if path in self.errors:
             raise self.errors[path]
         if (status := self._status_for(path)) is not None:

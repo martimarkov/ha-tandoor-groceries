@@ -118,6 +118,12 @@
     },
     "write_failed": {
       "message": "Tandoor didn't take the change: {error}. The list shows what Tandoor has now."
+    },
+    "not_an_open_item": {
+      "message": "\"{item}\" isn't an open line of the shopping list. Use an open line's id, such as food-12, or the food's id."
+    },
+    "food_not_found": {
+      "message": "Tandoor has no food \"{food}\"."
     }
   },
   "issues": {
@@ -146,6 +152,46 @@
         "config_entry_id": {
           "name": "Tandoor user",
           "description": "Which Tandoor Groceries entry to read. Leave it out to read all of them."
+        }
+      }
+    },
+    "have_it": {
+      "name": "We have it",
+      "description": "Takes a food off the shopping list because you have it: deletes its open lines in Tandoor and marks the food on hand there, so new meal plans leave it off the list until \"Need it again\".",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "item_id": {
+          "name": "Line",
+          "description": "The open line on the shopping list, such as food-12. Give this or the food."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food. Give this or the line."
+        }
+      }
+    },
+    "set_on_hand": {
+      "name": "Set on hand",
+      "description": "Marks a food on hand in Tandoor for your household, or clears it (\"Need it again\"). Home Assistant keeps a list of the foods it marked.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food. Give this or the food's name."
+        },
+        "food": {
+          "name": "Food name",
+          "description": "The food's name in Tandoor, or its plural. Give this or the food's id."
+        },
+        "on_hand": {
+          "name": "On hand",
+          "description": "On to mark it on hand, off to clear it."
         }
       }
     }

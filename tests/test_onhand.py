@@ -1,8 +1,12 @@
-"""Food "on hand" is never touched by the shopping list (PLAN.md 3.5 rules 4-6, 3.6).
+"""Food "on hand": never touched by the shopping list (PLAN.md 3.5 rules 4-6), changed only by
+the actions "We have it" and "Set on hand" (3.6).
 
 - Every PATCH carries ``checked``: Tandoor treats a missing one as false, which clears
   ``completed_at`` and, with the user's ``shopping_add_onhand`` on, the food's on hand too.
-- Nothing is ever sent to ``/api/food/``: on hand changes only through A4's "We have it".
+- To-do edits send nothing to ``/api/food/``: on hand changes only through the actions.
+- ``have_it`` runs the on-hand guard, deletes the line's open entries, sets on hand with
+  ``food/batch_update``, records the food in the on-hand store, and reads the list again.
+  ``set_on_hand`` sets or clears it, and the store follows.
 - With ``shopping_add_onhand`` on, Home Assistant refuses every change and raises a notice;
   the setting is also checked at setup and every hour, which raises and clears the notice.
 """
@@ -16,13 +20,14 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.tandoor_groceries.const import DOMAIN
-from custom_components.tandoor_groceries.coordinator import TandoorData
+from custom_components.tandoor_groceries.coordinator import TandoorData, shown_items
+from custom_components.tandoor_groceries.onhand import store_key
 
 from .fake_tandoor import FakeTandoor
 
@@ -50,6 +55,15 @@ async def todo(hass: HomeAssistant, service: str, **data: Any) -> None:
 
 def onhand_notice(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
     return ir.async_get(hass).async_get_issue(DOMAIN, f"add_onhand_on_{entry.entry_id}")
+
+
+async def action(hass: HomeAssistant, service: str, **data: Any) -> None:
+    await hass.services.async_call(DOMAIN, service, data, blocking=True)
+
+
+def stored(hass_storage: dict[str, Any], entry: MockConfigEntry) -> dict[str, Any] | None:
+    saved = hass_storage.get(store_key(entry.entry_id))
+    return saved["data"] if saved else None
 
 
 def writes(mock: AiohttpClientMocker) -> list[tuple[str, str, Any]]:
@@ -103,6 +117,14 @@ async def test_add_onhand_on_refuses_every_change_and_raises_a_notice(
     ):
         with pytest.raises(HomeAssistantError) as raised:
             await todo(hass, service, **data)
+        assert raised.value.translation_key == "add_onhand_on"
+    for service, data in (
+        ("have_it", {"item_id": "food-8"}),
+        ("set_on_hand", {"food_id": 8, "on_hand": True}),
+        ("set_on_hand", {"food": "onion", "on_hand": False}),
+    ):
+        with pytest.raises(HomeAssistantError) as raised:
+            await action(hass, service, **data)
         assert raised.value.translation_key == "add_onhand_on"
 
     assert writes(aioclient_mock) == []
@@ -165,3 +187,191 @@ async def test_hourly_check_that_cannot_read_keeps_the_notice(
     await hour_passes(hass, freezer)
 
     assert onhand_notice(hass, config_entry) is not None
+
+
+# -- "We have it" and "Set on hand" (A4) ----------------------------------------------------------
+
+
+async def test_have_it_deletes_then_sets_on_hand_then_remembers(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    data = await set_up(hass, config_entry)
+    aioclient_mock.mock_calls.clear()
+
+    await action(hass, "have_it", item_id="food-8")
+
+    calls = [(method.upper(), url.path) for method, url, _, _ in aioclient_mock.mock_calls]
+    assert calls[:4] == [
+        ("GET", "/api/user-preference/"),  # the on-hand guard first
+        ("DELETE", "/api/shopping-list-entry/1071/"),
+        ("DELETE", "/api/shopping-list-entry/1073/"),
+        ("PUT", "/api/food/batch_update/"),
+    ]
+    assert calls[4] == ("GET", "/api/shopping-list-entry/")  # then the list is read again
+    assert tandoor.batch_updates == [{"foods": [8], "on_hand": True}]
+    assert tandoor.on_hand == {8}
+    assert [(f.food_id, f.name) for f in data.onhand.foods] == [(8, "onion")]
+    assert stored(hass_storage, config_entry) == {
+        "8": {"name": "onion", "since": "2026-12-08T20:00:00+00:00"}
+    }
+    assert "food-8" not in {item.uid for item in shown_items(config_entry)}
+    state = hass.states.get(ENTITY)
+    assert state.state == "10"
+
+
+async def test_have_it_by_food_takes_its_open_line_too(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    await set_up(hass, config_entry)
+
+    await action(hass, "have_it", food_id=7)  # beef mince, open on the list
+
+    assert [(m, path) for m, path, _ in writes(aioclient_mock)] == [
+        ("DELETE", "/api/shopping-list-entry/1067/"),
+        ("PUT", "/api/food/batch_update/"),
+    ]
+    assert tandoor.on_hand == {7}
+
+
+async def test_have_it_for_a_food_not_on_the_list(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Oat milk (107) is only ticked: nothing to delete; Tandoor is asked for its name."""
+    data = await set_up(hass, config_entry)
+
+    await action(hass, "have_it", food_id=107)
+
+    assert [(m, path) for m, path, _ in writes(aioclient_mock)] == [
+        ("PUT", "/api/food/batch_update/")
+    ]
+    assert tandoor.entry(1072)["checked"] is True  # the ticked line stays
+    assert [(f.food_id, f.name) for f in data.onhand.foods] == [(107, "zz-a1-oat milk")]
+
+
+@pytest.mark.parametrize(
+    ("data", "key"),
+    [
+        ({"item_id": "food-107-done"}, "not_an_open_item"),  # a ticked line
+        ({"item_id": "onion"}, "not_an_open_item"),
+        ({"item_id": "food-999"}, "changed_in_tandoor"),  # not on the list (any more)
+        ({"food_id": 999}, "food_not_found"),
+    ],
+)
+async def test_have_it_refusals_send_nothing(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    data: dict[str, Any],
+    key: str,
+) -> None:
+    runtime = await set_up(hass, config_entry)
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await action(hass, "have_it", **data)
+
+    assert raised.value.translation_key == key
+    assert writes(aioclient_mock) == []
+    assert runtime.onhand.foods == []
+
+
+async def test_have_it_needs_one_of_line_or_food(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    await set_up(hass, config_entry)
+
+    for data in ({}, {"item_id": "food-8", "food_id": 8}):
+        with pytest.raises(Exception, match="exactly one"):
+            await action(hass, "have_it", **data)
+
+
+async def test_set_on_hand_then_need_it_again(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    data = await set_up(hass, config_entry)
+    aioclient_mock.mock_calls.clear()
+
+    await action(hass, "set_on_hand", food="ONION", on_hand=True)  # by name, any case
+    assert tandoor.on_hand == {8}
+    assert [(f.food_id, f.name) for f in data.onhand.foods] == [(8, "onion")]
+    await action(hass, "set_on_hand", food_id=14, on_hand=True)
+    assert [f.name for f in data.onhand.foods] == ["green beans", "onion"]
+
+    await action(hass, "set_on_hand", food_id=8, on_hand=False)  # "Need it again"
+
+    assert tandoor.on_hand == {14}
+    assert tandoor.batch_updates == [
+        {"foods": [8], "on_hand": True},
+        {"foods": [14], "on_hand": True},
+        {"foods": [8], "on_hand": False},
+    ]
+    assert [f.name for f in data.onhand.foods] == ["green beans"]
+    assert set(stored(hass_storage, config_entry)) == {"14"}
+    # The list itself isn't touched: no shopping-list writes and no re-read.
+    assert {(m, path) for m, path, _ in writes(aioclient_mock)} == {
+        ("PUT", "/api/food/batch_update/")
+    }
+    assert not [
+        url for _, url, _, _ in aioclient_mock.mock_calls if url.path == "/api/shopping-list-entry/"
+    ]
+
+
+async def test_set_on_hand_for_an_unknown_food(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    await set_up(hass, config_entry)
+
+    for data in ({"food": "zz-unicorn"}, {"food_id": 999}):
+        with pytest.raises(ServiceValidationError) as raised:
+            await action(hass, "set_on_hand", on_hand=True, **data)
+        assert raised.value.translation_key == "food_not_found"
+    assert writes(aioclient_mock) == []
+
+
+async def test_on_hand_with_a_read_only_token(
+    hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
+) -> None:
+    data = await set_up(hass, config_entry)
+    tandoor.write_status = 403  # reads still work
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await action(hass, "set_on_hand", food_id=8, on_hand=True)
+
+    assert raised.value.translation_key == "token_read_only"
+    assert data.onhand.foods == []
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"token_read_only_{config_entry.entry_id}")
+
+
+async def test_the_on_hand_list_is_kept_and_removed_with_the_entry(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    await set_up(hass, config_entry)
+    await action(hass, "set_on_hand", food_id=8, on_hand=True)
+
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [f.name for f in config_entry.runtime_data.onhand.foods] == ["onion"]
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert stored(hass_storage, config_entry) is None

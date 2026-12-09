@@ -5,3 +5,48 @@ refresh:
       selector:
         config_entry:
           integration: tandoor_groceries
+have_it:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    item_id:
+      required: false
+      example: food-12
+      selector:
+        text:
+    food_id:
+      required: false
+      example: 12
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+set_on_hand:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: false
+      example: 12
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    food:
+      required: false
+      example: onion
+      selector:
+        text:
+    on_hand:
+      required: true
+      default: false
+      selector:
+        boolean:
