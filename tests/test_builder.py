@@ -289,6 +289,18 @@ async def test_nothing_found_and_nothing_available(
     ]
 
 
+async def test_a_food_with_no_name_to_search_is_unmatched(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    blank = line(Food(id=98, name=" \t "), 1)
+
+    proposal = await build(gw, [blank, line(MINCE, 500, "g")])
+
+    assert products(proposal) == [("fake-mince-500g", 1)]
+    assert [(u.line, u.reason) for u in proposal.unmatched] == [(blank, "nothing_found")]
+    assert gateway.calls("/v1/search-batch")[0]["queries"] == ["mince"]
+
+
 async def test_one_query_per_food_and_hint(gateway: FakeGateway, gw: GatewayClient) -> None:
     proposal = await build(gw, [line(FLOUR, 500, "g"), line(FLOUR, 1, "cup")])
 

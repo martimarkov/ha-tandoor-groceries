@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal
 
-from ..gateway.api import GatewayClient, PrepareLine, prepare_body
+from ..gateway.api import GatewayClient, PrepareLine, clean_query, prepare_body
 from ..gateway.models import LookupResult, Product, QueryError
 from ..shopping.merge import ShoppingLine
 from .matching import (
@@ -230,6 +230,7 @@ async def async_build_proposal(
     looked_up = await client.lookup(retailer, uids) if uids else {}
 
     parts: list[_Part] = []
+    unmatched: list[Unmatched] = []
     to_search: list[tuple[ShoppingLine, str, bool]] = []  # line, query, usual unavailable
     for line in wanted:
         need = line_need(line)
@@ -241,10 +242,16 @@ async def async_build_proposal(
                 found = match(product, need, rec.hint or line.food.name, quantity=fixed)
                 parts.append(_Part(line, need, found, "memory", fixed is not None))
                 continue
-        query = (rec.hint if rec is not None and rec.hint else None) or line.food.name
-        to_search.append((line, query, rec is not None))
+        text = (rec.hint if rec is not None and rec.hint else None) or line.food.name
+        extra = frozenset({Flag.USUAL_UNAVAILABLE}) if rec is not None else frozenset()
+        try:
+            to_search.append((line, clean_query(text), rec is not None))
+        except ValueError:
+            unmatched.append(
+                Unmatched(line, text, "nothing_found", "There is no name to search for", None,
+                          extra)
+            )
 
-    unmatched: list[Unmatched] = []
     if to_search:
         queries = list(dict.fromkeys(query for _, query, _ in to_search))
         results = await client.search_batch(retailer, queries, limit=SEARCH_CANDIDATES)
