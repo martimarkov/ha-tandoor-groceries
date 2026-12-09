@@ -5,9 +5,9 @@ Adapted from ``shopping_format.py`` in FragForward's ha-tandoor
 
     Copyright (c) 2026 Alexander Melhorn (FragForward)
 
-The full notice is in this repository's LICENSE. Changed here: the summary format is ours
-(food first, then the amount still to buy), descriptions come from merged lines, and typed
-items only recognise units that exist in Tandoor.
+The full notice is in this repository's LICENSES/FragForward-ha-tandoor.txt. Changed here: the
+summary format is ours (food first, then the amount still to buy), descriptions come from merged
+lines, and typed items only recognise units that exist in Tandoor.
 
 Pure functions without Home Assistant imports. One to-do item shows one food (PLAN.md 3.4):
 

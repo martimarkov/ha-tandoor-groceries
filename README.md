@@ -116,4 +116,4 @@ uv run python scripts/dev_ha.py tandoor amount 101 3          # change an amount
 ## Licence
 
 MIT. `shopping/format.py` is adapted from FragForward's
-[ha-tandoor](https://github.com/FragForward/ha-tandoor) (MIT); see `LICENSE`.
+[ha-tandoor](https://github.com/FragForward/ha-tandoor) (MIT); see `LICENSES/FragForward-ha-tandoor.txt`.
