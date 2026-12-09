@@ -17,6 +17,19 @@ Changing the list through Home Assistant (each prints "done" or Home Assistant's
     uv run python scripts/dev_ha.py remove food-12 food-13-done todo.remove_item
     uv run python scripts/dev_ha.py refresh                     tandoor_groceries.refresh
 
+The Pantry and on hand (each prints "done", the answer, or Home Assistant's error). A food is
+named by its Tandoor id (digits) or its name:
+
+    uv run python scripts/dev_ha.py book-in onion 1             tandoor_groceries.book_in
+    uv run python scripts/dev_ha.py book-in 12 200 --unit g --location Fridge \
+        --expires 2026-12-20 --note "ha-delivery test 1 food 12"
+    uv run python scripts/dev_ha.py have-it food-12             tandoor_groceries.have_it (a line)
+    uv run python scripts/dev_ha.py have-it 12                  ... or a food
+    uv run python scripts/dev_ha.py set-on-hand onion off       tandoor_groceries.set_on_hand
+    uv run python scripts/dev_ha.py options                     show the options
+    uv run python scripts/dev_ha.py options count_unit=piece default_location=Cupboard \
+        counted_locations=Fridge,Cupboard scan_interval=60     change some; the rest stay
+
 Items are named by id (from ``items``) or by their exact text. Reading and changing the local
 test Tandoor directly, as the test user (``--user``, default sam), to play "someone in Tandoor":
 
@@ -24,6 +37,7 @@ test Tandoor directly, as the test user (``--user``, default sam), to play "some
     uv run python scripts/dev_ha.py tandoor tick 101 102      tick entries (bulk)
     uv run python scripts/dev_ha.py tandoor untick 101        untick entries (bulk)
     uv run python scripts/dev_ha.py tandoor amount 101 3      set an entry's amount
+    uv run python scripts/dev_ha.py tandoor pantry            the Pantry: entries, notes, on hand
 
 ``prepare`` pins Home Assistant's web server to 127.0.0.1:8124. Since 2026.12 Home Assistant keeps
 its HTTP settings in .storage/http, not configuration.yaml: an ``http:`` YAML section is copied
@@ -86,6 +100,7 @@ TOKENS_FILE = Path(
 )
 DOMAIN = "tandoor_groceries"
 ENTITY = "todo.tandoor_shopping_list"
+SENSORS = ("sensor.tandoor_token_expires", "sensor.tandoor_on_hand")
 ONBOARDING_EXTRAS = ("met", "radio_browser", "google_translate", "shopping_list")
 
 
@@ -334,8 +349,13 @@ async def status(ha: DevHA, _args: argparse.Namespace) -> None:
     for issue in issues["issues"]:
         if issue["domain"] == DOMAIN:
             print(f"repair notice: {issue['translation_key']} ({issue['issue_id']})")
-    code, state = await ha.rest("GET", f"/api/states/{ENTITY}")
-    print(f"{ENTITY}: {state['state'] if code == 200 else f'missing (HTTP {code})'}")
+    for entity_id in (ENTITY, *SENSORS):
+        code, state = await ha.rest("GET", f"/api/states/{entity_id}")
+        if code != 200:
+            print(f"{entity_id}: missing (HTTP {code})")
+            continue
+        foods = state["attributes"].get("foods")
+        print(f"{entity_id}: {state['state']}" + (f" {foods}" if foods else ""))
     (http,) = await ha.ws({"type": "http/config"})
     active = http[http["active_config_type"]]
     print(f"HTTP: {active.get('server_host', 'all interfaces')}:{active['server_port']}")
@@ -364,11 +384,15 @@ async def stop(ha: DevHA, _args: argparse.Namespace) -> None:
 # -- changing the list through Home Assistant -----------------------------------------------
 
 
-async def call_service(ha: DevHA, domain: str, service: str, data: dict[str, Any]) -> None:
+async def call_service(
+    ha: DevHA, domain: str, service: str, data: dict[str, Any], *, response: bool = False
+) -> None:
     await ha.sign_in()
-    code, body = await ha.rest("POST", f"/api/services/{domain}/{service}", data)
+    path = f"/api/services/{domain}/{service}" + ("?return_response" if response else "")
+    code, body = await ha.rest("POST", path, data)
     if code == 200:
-        print(f"{domain}.{service}: done")
+        answer = body.get("service_response") if response and isinstance(body, dict) else None
+        print(f"{domain}.{service}: done" + (f": {answer}" if answer is not None else ""))
         return
     message = body.get("message") if isinstance(body, dict) else body
     print(f"{domain}.{service}: refused (HTTP {code}): {message}")
@@ -409,6 +433,113 @@ async def refresh(ha: DevHA, _args: argparse.Namespace) -> None:
     await call_service(ha, DOMAIN, "refresh", {})
 
 
+# -- the Pantry and on hand -------------------------------------------------------------------
+
+
+def food_field(value: str) -> dict[str, Any]:
+    """A food by Tandoor id (digits) or by name."""
+    return {"food_id": int(value)} if value.isdigit() else {"food": value}
+
+
+async def book_in(ha: DevHA, args: argparse.Namespace) -> None:
+    food, amount, *_ = need(args, 2, "FOOD AMOUNT [--unit U] [--location L] [--expires D] [--note N]")
+    data: dict[str, Any] = {**food_field(food), "amount": float(amount)}
+    for key in ("unit", "location", "expires", "note"):
+        if (value := getattr(args, key)) is not None:
+            data[key] = value
+    await call_service(ha, DOMAIN, "book_in", data, response=True)
+
+
+async def have_it(ha: DevHA, args: argparse.Namespace) -> None:
+    (target, *_) = need(args, 1, "food-12 | FOOD_ID")
+    data = {"food_id": int(target)} if target.isdigit() else {"item_id": target}
+    await call_service(ha, DOMAIN, "have_it", data)
+
+
+async def set_on_hand(ha: DevHA, args: argparse.Namespace) -> None:
+    food, state, *_ = need(args, 2, "FOOD on|off")
+    if state not in ("on", "off"):
+        sys.exit("Usage: dev_ha.py set-on-hand FOOD on|off")
+    await call_service(ha, DOMAIN, "set_on_hand", {**food_field(food), "on_hand": state == "on"})
+
+
+def _place_values(field: dict[str, Any], text: str) -> list[str]:
+    """Place names or ids, comma-separated, as the select's values (ids as text)."""
+    choices = (field.get("selector") or {}).get("select", {}).get("options", [])
+    by_label = {choice["label"].casefold(): choice["value"] for choice in choices}
+    values = []
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        value = part if part.isdigit() else by_label.get(part.casefold())
+        if value is None:
+            sys.exit(f"No Pantry place {part!r}; the places are: {', '.join(by_label) or 'none'}")
+        values.append(value)
+    return values
+
+
+async def options(ha: DevHA, args: argparse.Namespace) -> None:
+    """Show the options, or change those given as key=value (the others keep their values)."""
+    await ha.sign_in()
+    (entry, *_) = await ha.entries(DOMAIN) or [None]
+    if entry is None:
+        sys.exit("No Tandoor Groceries entry: run add-tandoor first.")
+    code, form = await ha.rest(
+        "POST", "/api/config/config_entries/options/flow", {"handler": entry["entry_id"]}
+    )
+    if code != 200 or form.get("type") != "form":
+        sys.exit(f"The options didn't open: HTTP {code}: {form}")
+    fields = {field["name"]: field for field in form["data_schema"]}
+    current: dict[str, Any] = {}
+    for name, field in fields.items():
+        value = (field.get("description") or {}).get("suggested_value", field.get("default"))
+        if value not in (None, [], ""):
+            current[name] = value
+    labels = {
+        choice["value"]: choice["label"]
+        for choice in (fields["default_location"].get("selector") or {})
+        .get("select", {})
+        .get("options", [])
+    }
+
+    changes = {}
+    for pair in args.args:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in fields:
+            sys.exit(f"Usage: dev_ha.py options [{'|'.join(fields)}=VALUE ...]")
+        changes[key] = value
+    if not changes:
+        await ha.rest("DELETE", f"/api/config/config_entries/options/flow/{form['flow_id']}")
+        for name, value in current.items():
+            shown = value
+            if name == "default_location":
+                shown = labels.get(value, value)
+            elif name == "counted_locations":
+                shown = [labels.get(v, v) for v in value]
+            print(f"{name}: {shown}")
+        for name in fields.keys() - current.keys():
+            print(f"{name}: (not set)")
+        return
+
+    answer = dict(current)
+    for key, value in changes.items():
+        if key == "scan_interval":
+            answer[key] = int(value)
+        elif key == "default_location":
+            answer.pop(key, None)
+            if value:
+                (answer[key],) = _place_values(fields[key], value)
+        elif key == "counted_locations":
+            answer[key] = _place_values(fields[key], value)
+        else:
+            answer[key] = value
+    code, result = await ha.rest(
+        "POST", f"/api/config/config_entries/options/flow/{form['flow_id']}", answer
+    )
+    if code == 200 and result.get("type") == "create_entry":
+        print(f"options saved: {result.get('result') or answer}")
+    else:
+        print(f"options not saved: HTTP {code}: {result.get('errors') or result}")
+
+
 # -- the local test Tandoor, directly ----------------------------------------------------------
 
 
@@ -447,7 +578,7 @@ def describe(entry: dict[str, Any]) -> str:
 
 
 async def tandoor(_ha: DevHA, args: argparse.Namespace) -> None:
-    action, *rest = need(args, 1, "list | tick ID... | untick ID... | amount ID AMOUNT")
+    action, *rest = need(args, 1, "list | tick ID... | untick ID... | amount ID AMOUNT | pantry")
     local = LocalTandoor(_ha.session, args.user)
     if action == "list":
         page = await local.call("GET", "/api/shopping-list-entry/?page_size=200")
@@ -472,8 +603,23 @@ async def tandoor(_ha: DevHA, args: argparse.Namespace) -> None:
             {"amount": amount, "checked": entry["checked"]},
         )
         print(describe(changed))
+    elif action == "pantry":
+        page = await local.call("GET", "/api/inventory-entry/?empty=1&page_size=200")
+        print(f"{page['count']} Pantry entries in the space (empty ones too)")
+        for entry in page["results"]:
+            food = entry.get("food") or {}
+            unit = (entry.get("unit") or {}).get("name") or ""
+            place = entry["inventory_location"]
+            print(
+                f"{entry['id']:>6}  {food.get('name')} — {entry['amount']:g} {unit}  ·  "
+                f"{place['name']} (household {place.get('household_id')})  ·  "
+                f"use by {entry.get('expires') or '-'}  ·  on hand {food.get('food_onhand')}  ·  "
+                f"note {entry.get('note')!r}"
+            )
     else:
-        sys.exit("Usage: dev_ha.py tandoor list | tick ID... | untick ID... | amount ID AMOUNT")
+        sys.exit(
+            "Usage: dev_ha.py tandoor list | tick ID... | untick ID... | amount ID AMOUNT | pantry"
+        )
 
 
 COMMANDS = {
@@ -490,6 +636,10 @@ COMMANDS = {
     "rename": rename,
     "remove": remove,
     "refresh": refresh,
+    "book-in": book_in,
+    "have-it": have_it,
+    "set-on-hand": set_on_hand,
+    "options": options,
     "tandoor": tandoor,
 }
 
@@ -503,6 +653,10 @@ async def main() -> None:
     parser.add_argument("args", nargs="*", help="what the command works on (see above)")
     parser.add_argument("--user", default="sam", help="local test Tandoor user (default sam)")
     parser.add_argument("--token-file", type=Path, help="a file holding just a Tandoor token")
+    parser.add_argument("--unit", help="book-in: a unit Tandoor has (default: the count unit)")
+    parser.add_argument("--location", help="book-in: a Pantry place's name or id")
+    parser.add_argument("--expires", help="book-in: use-by date, YYYY-MM-DD")
+    parser.add_argument("--note", help="book-in: a note; the same note again books nothing")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare()

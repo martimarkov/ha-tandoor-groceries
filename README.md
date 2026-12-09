@@ -17,8 +17,13 @@ Tandoor's Pantry already holds, and (later) builds a supermarket basket from it.
   works, that it may write (scope "read write"), that "add to shopping list adds
   what's on hand" is off in Tandoor, and that the token can read the Pantry. Asks
   for a new token when Tandoor stops accepting the old one, and keeps that form
-  open if the new token belongs to someone else. Lets you change the URL, and has
-  one option: how often to read the list (30 to 300 seconds, default 60).
+  open if the new token belongs to someone else. Lets you change the URL.
+- Options: how often to read the list (30 to 300 seconds, default 60); the count
+  unit (default `piece`: a line with no unit is compared with Pantry entries in
+  it, and its amounts show as bare numbers, "Pantry has 2"); the default Pantry
+  place; and which of your household's Pantry places count (none chosen: all).
+  Pantry entries count until the end of their use-by day: the list is redrawn
+  just after midnight.
 - A to-do list, `todo.tandoor_shopping_list`, with one item per food (and one per
   ticked food), several units joined as in `Flour — 500 g + 1 cup`. Changes made
   there are written to Tandoor at once:
@@ -36,6 +41,21 @@ Tandoor's Pantry already holds, and (later) builds a supermarket basket from it.
   again after every change. Nothing is ever sent that would change a food's
   "on hand"; writes stop while Tandoor's "add to on hand when ticked" is on.
 - The action `tandoor_groceries.refresh` reads the whole list and the Pantry now.
+- The action `tandoor_groceries.have_it` ("We have it") takes a line (`food-12`)
+  or a food: it deletes the line's open entries in Tandoor, marks the food on hand
+  there for your household (so new meal plans leave it off the list), and
+  remembers it. `tandoor_groceries.set_on_hand` marks or clears on hand for a
+  food by id or name; clearing it is "Need it again".
+- The action `tandoor_groceries.book_in` adds one Pantry entry: a food (id or
+  name), an amount, a unit Tandoor has (default: the count unit), one of your
+  household's places (default: the one in the options), a use-by date and a
+  note. With a note it adds nothing if the food already has an entry with that
+  note, so a delivery can be booked in twice safely; it answers whether it
+  created one, and its id. Home Assistant only ever creates Pantry entries, never
+  changes or deletes them.
+- `sensor.tandoor_token_expires` shows when the API token runs out, with a notice
+  in the repairs list from 14 days before; `sensor.tandoor_on_hand` counts the
+  foods Home Assistant marked on hand and lists them in its `foods` attribute.
 - Every read also compares Tandoor's entry count, so lines deleted in Tandoor
   (such as a removed meal plan's) go within one read rather than within ten.
 - Notices in Home Assistant's repairs list when Tandoor's own Home Assistant
@@ -58,7 +78,9 @@ The live tests (`-m live`) talk to a local test Tandoor as its test user alex.
 `zz-ha-a3-…`, changes them through the to-do list, and deletes all of them again
 afterwards, also when a test fails. One test briefly turns on alex's "add to on
 hand when ticked" and turns it off again; another makes a read-only token and
-deletes it.
+deletes it. `tests/test_live_a4.py` books `zz-ha-a4-…` foods into the Pantry and
+marks them on hand through the actions; its clean-up deletes those Pantry entries,
+clears on hand and deletes the foods.
 
 The tests use `pytest-homeassistant`, Home Assistant's own test package, pinned to
 the Home Assistant version this targets (2026.12.0). Their JSON fixtures were
@@ -76,7 +98,7 @@ run Home Assistant 2026.12.0 from this repo's environment:
 scripts/dev-ha.sh                                  # leave running; web interface at http://127.0.0.1:8124
 uv run python scripts/dev_ha.py onboard            # first time only: creates the owner "dev"
 uv run python scripts/dev_ha.py add-tandoor        # adds a local test Tandoor (default user: sam)
-uv run python scripts/dev_ha.py status             # entries, open prompts, notices, list state
+uv run python scripts/dev_ha.py status             # entries, open prompts, notices, list and sensors
 uv run python scripts/dev_ha.py items              # what todo.get_items returns
 uv run python scripts/dev_ha.py reauth             # answers a "token no longer works" prompt
 uv run python scripts/dev_ha.py stop
@@ -94,6 +116,18 @@ uv run python scripts/dev_ha.py refresh                       # tandoor_grocerie
 uv run python scripts/dev_ha.py tandoor list                  # the test user's entries in Tandoor
 uv run python scripts/dev_ha.py tandoor tick 101 102          # tick in Tandoor directly
 uv run python scripts/dev_ha.py tandoor amount 101 3          # change an amount in Tandoor
+uv run python scripts/dev_ha.py tandoor pantry                # the Pantry, with notes and on hand
+```
+
+The Pantry, on hand and the options (a food is a Tandoor id or a name):
+
+```shell
+uv run python scripts/dev_ha.py book-in onion 1               # tandoor_groceries.book_in
+uv run python scripts/dev_ha.py book-in 12 200 --unit g --location Fridge --note "test 1"
+uv run python scripts/dev_ha.py have-it food-12               # tandoor_groceries.have_it
+uv run python scripts/dev_ha.py set-on-hand onion off         # "Need it again"
+uv run python scripts/dev_ha.py options                       # show the options
+uv run python scripts/dev_ha.py options default_location=Cupboard counted_locations=Fridge,Cupboard
 ```
 
 - Its configuration is `dev/ha-config/configuration.yaml`, deliberately minimal:
