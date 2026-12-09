@@ -4,7 +4,7 @@ HTTP is faked with Home Assistant's AiohttpClientMocker (the ``aioclient_mock`` 
 aioresponses (0.7.9, the newest) does not work with aiohttp 3.14, which Home Assistant 2026.12 uses.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import aiohttp
 import pytest
@@ -20,6 +20,7 @@ from custom_components.tandoor_groceries.tandoor.api import (
     TandoorValidationError,
     TandoorWriteDenied,
 )
+from custom_components.tandoor_groceries.tandoor.models import Location
 
 from .helpers import (
     BASE_URL,
@@ -407,3 +408,129 @@ async def test_write_cannot_connect(
 
     with pytest.raises(TandoorConnectionError):
         await client.bulk_check([1073], False)
+
+
+# -- foods, the Pantry and on hand (A4) -----------------------------------------------------------
+
+FOOD_URL = f"{BASE_URL}/api/food/"
+PANTRY_URL = f"{BASE_URL}/api/inventory-entry/"
+
+
+def recorded_food(**changes: object) -> dict:
+    """A food as Tandoor's FoodSerializer writes it (the onion in the recorded Pantry)."""
+    pantry = load_json("inventory_entry")["results"]
+    return next(e["food"] for e in pantry if e["food"]["id"] == 8) | changes
+
+
+async def test_get_food(mocked: AiohttpClientMocker, client: TandoorClient) -> None:
+    mocked.get(f"{FOOD_URL}8/", json=recorded_food(food_onhand=True))
+
+    food = await client.get_food(8)
+
+    assert (food.id, food.name, food.on_hand) == (8, "onion", True)
+    assert sent(mocked) == [("GET", "/api/food/8/", None)]
+
+
+async def test_get_food_that_is_gone(mocked: AiohttpClientMocker, client: TandoorClient) -> None:
+    mocked.get(f"{FOOD_URL}8/", status=404, json={"detail": "Not found."})
+
+    with pytest.raises(TandoorNotFoundError):
+        await client.get_food(8)
+
+
+async def test_find_food_by_exact_name_or_plural(
+    mocked: AiohttpClientMocker, client: TandoorClient
+) -> None:
+    page = {
+        "count": 3,
+        "next": f"{FOOD_URL}?page=2&query=onion",  # never followed: an exact match is on page 1
+        "previous": None,
+        "results": [
+            recorded_food(id=9, name="onion powder", plural_name=None),
+            recorded_food(id=8, name="Onion", plural_name="Onions"),
+            recorded_food(id=10, name="red onion", plural_name=None),
+        ],
+    }
+    mocked.get(FOOD_URL, json=page)
+
+    assert (await client.find_food("onion")).id == 8
+    assert (await client.find_food("  ONIONS ")).id == 8
+    assert (await client.find_food("red  onion")).id == 10
+    assert await client.find_food("oni") is None
+    assert await client.find_food("  ") is None
+
+    queries = [dict(url.query) for _, url, _ in requested(mocked)]
+    assert len(queries) == 4  # one page each; the blank name asks nothing
+    assert queries[0] == {"query": "onion", "page_size": "50"}
+    assert queries[2] == {"query": "red onion", "page_size": "50"}
+
+
+async def test_create_inventory_entry_sends_ids_with_exact_names(
+    mocked: AiohttpClientMocker, client: TandoorClient
+) -> None:
+    created = load_json("inventory_entry")["results"][1]
+    mocked.post(PANTRY_URL, status=201, json=created)
+    cupboard = Location(id=3, name="Cupboard", is_freezer=False, household_id=1)
+
+    entry = await client.create_inventory_entry(
+        location=cupboard,
+        food_id=8,
+        food_name="onion",
+        unit_name="piece",
+        amount=1,
+        expires=date(2026, 12, 20),
+        note="ha-delivery tesco 123 food 8",
+    )
+    await client.create_inventory_entry(
+        location=cupboard, food_id=None, food_name="zz-new food", unit_name="tin", amount=2.5
+    )
+
+    assert entry.id == created["id"]
+    assert entry.food is not None and entry.food.name == "onion"
+    assert sent(mocked) == [
+        (
+            "POST",
+            "/api/inventory-entry/",
+            {
+                "inventory_location": {"id": 3, "name": "Cupboard"},
+                "food": {"id": 8, "name": "onion"},
+                "unit": {"name": "piece"},
+                "amount": 1,
+                "expires": "2026-12-20",
+                "note": "ha-delivery tesco 123 food 8",
+            },
+        ),
+        (
+            "POST",
+            "/api/inventory-entry/",
+            {
+                "inventory_location": {"id": 3, "name": "Cupboard"},
+                "food": {"name": "zz-new food"},
+                "unit": {"name": "tin"},
+                "amount": 2.5,
+                "expires": None,
+                "note": None,
+            },
+        ),
+    ]
+
+
+async def test_set_food_on_hand(mocked: AiohttpClientMocker, client: TandoorClient) -> None:
+    mocked.put(f"{FOOD_URL}batch_update/", json={})
+
+    await client.set_food_on_hand([8], True)
+    await client.set_food_on_hand((8, 14), False)
+
+    assert sent(mocked) == [
+        ("PUT", "/api/food/batch_update/", {"foods": [8], "on_hand": True}),
+        ("PUT", "/api/food/batch_update/", {"foods": [8, 14], "on_hand": False}),
+    ]
+
+
+async def test_set_food_on_hand_with_a_read_only_token(
+    mocked: AiohttpClientMocker, client: TandoorClient
+) -> None:
+    mocked.put(f"{FOOD_URL}batch_update/", status=403, json={"detail": "Forbidden."})
+
+    with pytest.raises(TandoorWriteDenied):
+        await client.set_food_on_hand([8], True)

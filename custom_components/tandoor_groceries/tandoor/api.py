@@ -1,4 +1,5 @@
-"""Async client for Tandoor 2.7.9's REST API: reads (milestone A1) and shopping-list writes (A3).
+"""Async client for Tandoor 2.7.9's REST API: reads (milestone A1), shopping-list writes (A3),
+and Pantry entries and on hand (A4).
 
 Every call sends ``Authorization: Bearer <token>``. Lists are read in full: the client asks for
 200 per page (Tandoor's maximum) and follows ``next`` until it is null.
@@ -12,6 +13,19 @@ Writes touch shopping-list entries only, and follow what Tandoor 2.7.9 does with
 - a unit is sent by name too, and only names of units Tandoor already has (it would create others);
 - every PATCH carries ``checked``: without it, or with false, Tandoor clears ``completed_at``, and
   when the user's ``shopping_add_onhand`` is on it also clears the food's "on hand".
+
+Pantry entries are only ever created (``POST /api/inventory-entry/``), never changed or deleted.
+Tandoor's InventoryEntrySerializer writes its nested objects through (drf-writable-nested):
+
+- the place is sent as ``{"id", "name"}`` with its exact current name: without the id Tandoor
+  always creates a new place, and with a different name it renames the place;
+- the food likewise as ``{"id", "name"}`` with its exact current name (a different name would
+  rename it), or as ``{"name"}`` alone when it has no id yet, which finds the food by name or
+  plural, ignoring case, or creates it;
+- the unit as ``{"name"}``, which finds it by name or plural, ignoring case, or creates it.
+
+A food's on hand is set or cleared only with ``PUT /api/food/batch_update/``, which does it for
+every member of the token user's household.
 
 Errors:
 - ``TandoorAuthError``: 401, or 403 on a read. Tandoor 2.7.9 answers a wrong or revoked token
@@ -28,7 +42,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import aiohttp
@@ -38,6 +52,7 @@ from ..const import PAGE_SIZE, REQUEST_TIMEOUT
 from .models import (
     AccessToken,
     ConnectorConfig,
+    Food,
     Location,
     PantryEntry,
     ShoppingEntries,
@@ -51,6 +66,10 @@ _LOGGER = logging.getLogger(__name__)
 
 # A safety stop: 1000 shopping entries are 5 pages; nothing we read should need 100.
 MAX_PAGES = 100
+
+# Foods read when looking one up by name: an exact match is always on the first page (see
+# find_food), so only that page is read.
+FOOD_SEARCH_PAGE_SIZE = 50
 
 
 class TandoorError(Exception):
@@ -227,6 +246,36 @@ class TandoorClient:
         results, _, _ = await self._get_all("api/connector-config/")
         return [ConnectorConfig.from_api(item) for item in results]
 
+    async def get_food(self, food_id: int) -> Food:
+        """Read one food: its exact current name, plural and on hand. TandoorNotFoundError if gone."""
+        data = await self._request("GET", self._url(f"api/food/{int(food_id)}/"))
+        return Food.from_api(_expect_dict(data))
+
+    async def find_food(self, name: str) -> Food | None:
+        """Return the food called ``name``, or with that plural, ignoring case; None if none is.
+
+        Tandoor's food search (``?query=``) either keeps the foods whose name contains the text,
+        those starting with it first, or (with fuzzy search on in the user's settings) returns
+        every food, most alike first. Either way an exact name is on the first page, which is
+        the only page read. A plural that isn't part of the name (``mice`` for ``mouse``) is found
+        only with fuzzy search on; Tandoor itself still matches it when the name is sent.
+        """
+        wanted = _name_key(name)
+        if not wanted:
+            return None
+        url = self._url("api/food/").with_query(
+            {"query": " ".join(name.split()), "page_size": FOOD_SEARCH_PAGE_SIZE}
+        )
+        page = _expect_dict(await self._get_json(url))
+        results = page.get("results")
+        if not isinstance(results, list):
+            raise TandoorError("Tandoor's reply from api/food/ is not a page of results")
+        for item in results:
+            food = Food.from_api(_expect_dict(item))
+            if wanted in {_name_key(food.name), _name_key(food.plural_name or "")}:
+                return food
+        return None
+
     # -- shopping-list writes ---------------------------------------------------------------
 
     async def create_shopping_entry(
@@ -287,6 +336,49 @@ class TandoorClient:
             _LOGGER.debug("Shopping entry %s was already gone", entry_id)
             return False
         return True
+
+    # -- the Pantry and on hand ---------------------------------------------------------------
+
+    async def create_inventory_entry(
+        self,
+        *,
+        location: Location,
+        food_id: int | None,
+        food_name: str,
+        unit_name: str,
+        amount: float,
+        expires: date | None = None,
+        note: str | None = None,
+    ) -> PantryEntry:
+        """Add a Pantry entry. Tandoor logs it as an "add". The only Pantry write there is.
+
+        ``location`` must carry the place's exact current name, and with ``food_id``,
+        ``food_name`` must be that food's exact current name (from ``get_food`` or
+        ``find_food``): Tandoor writes both names through, so any other name renames them.
+        Without ``food_id`` the food is found by name or plural, or created. The unit is found
+        by name, or created.
+        """
+        food: dict[str, Any] = {"name": food_name}
+        if food_id is not None:
+            food = {"id": int(food_id), "name": food_name}
+        body = {
+            "inventory_location": {"id": location.id, "name": location.name},
+            "food": food,
+            "unit": {"name": unit_name},
+            "amount": amount,
+            "expires": expires.isoformat() if expires is not None else None,
+            "note": note or None,
+        }
+        data = await self._request("POST", self._url("api/inventory-entry/"), json=body)
+        return PantryEntry.from_api(_expect_dict(data))
+
+    async def set_food_on_hand(self, food_ids: Sequence[int], on_hand: bool) -> None:
+        """Set (True) or clear on hand for these foods, for everyone in the user's household.
+
+        Tandoor answers ``{}``, and quietly skips ids that aren't foods of the space.
+        """
+        body = {"foods": [int(food_id) for food_id in food_ids], "on_hand": on_hand}
+        await self._request("PUT", self._url("api/food/batch_update/"), json=body)
 
     # -- plumbing ---------------------------------------------------------------------------
 
@@ -379,6 +471,11 @@ class TandoorClient:
             raise TandoorConnectionError(f"Tandoor didn't answer in time ({url.path})") from err
         except aiohttp.ClientError as err:
             raise TandoorConnectionError(f"Can't reach Tandoor: {err}") from err
+
+
+def _name_key(name: str) -> str:
+    """A food name as Tandoor compares it: spaces trimmed, case ignored."""
+    return " ".join(name.split()).casefold()
 
 
 def _expect_dict(value: Any) -> dict[str, Any]:
