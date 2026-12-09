@@ -44,6 +44,10 @@ ISSUE_CONNECTOR: Final = "connector_enabled"
 ISSUE_LIST_FULL: Final = "shopping_list_full"
 ISSUE_ADD_ONHAND: Final = "add_onhand_on"
 ISSUE_TOKEN_READ_ONLY: Final = "token_read_only"
+ISSUE_TOKEN_EXPIRING: Final = "token_expiring"
+
+# The notice "token_expiring" appears this long before the token's expiry date.
+TOKEN_EXPIRY_WARNING: Final = timedelta(days=14)
 
 # Tandoor's largest page size (DefaultPagination.max_page_size in Tandoor 2.7.9).
 PAGE_SIZE: Final = 200

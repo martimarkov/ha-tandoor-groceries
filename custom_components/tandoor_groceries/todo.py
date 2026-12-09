@@ -25,15 +25,13 @@ from homeassistant.components.todo import (
     TodoListEntity,
     TodoListEntityFeature,
 )
-from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import ShoppingCoordinator, TandoorConfigEntry, shown_items
+from .entity import tandoor_device
 from .shopping.items import FoodItem
 
 # Coordinators do the reading. Writes go through ShoppingWriter, which runs one at a time itself.
@@ -68,15 +66,8 @@ class TandoorShoppingList(CoordinatorEntity[ShoppingCoordinator], TodoListEntity
         self._pantry = entry.runtime_data.pantry
         self._token = entry.runtime_data.token
         self._writer = entry.runtime_data.writer
-        assert entry.unique_id is not None
         self._attr_unique_id = f"{entry.unique_id}-shopping_list"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.unique_id)},
-            name="Tandoor",
-            manufacturer="Tandoor",
-            entry_type=DeviceEntryType.SERVICE,
-            configuration_url=entry.data[CONF_URL],
-        )
+        self._attr_device_info = tandoor_device(entry)
         self.items: list[FoodItem] = []
         """The items shown, with the entries behind each (the snapshot for writing back)."""
         self._update_items()

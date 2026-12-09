@@ -16,7 +16,9 @@
 - ``TokenCoordinator``, daily: the token user's API tokens; ours is found by its last 4
   characters, for its expiry date and scope. A scope without ``write`` raises the notice
   "The Tandoor token can only read" and the to-do list then offers no changes; a scope with it
-  clears the notice. (The expiry sensor and its notice are milestone A4.)
+  clears the notice. From 14 days before its expiry date the notice "The Tandoor token runs
+  out" is raised; a later date (a new token) clears it. ``sensor.tandoor_token_expires`` shows
+  the date.
 
 A 401 or 403 from the shopping list means the token was refused: that raises
 ConfigEntryAuthFailed, and Home Assistant asks for a new token. The Pantry and token reads never
@@ -48,7 +50,7 @@ from .const import (
     SHOPPING_LIST_CAP,
     TOKEN_INTERVAL,
 )
-from .issues import set_list_full, set_token_read_only
+from .issues import set_list_full, set_token_expiring, set_token_read_only
 from .shopping.items import FoodItem, current_items
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .tandoor.models import (
@@ -351,4 +353,5 @@ class TokenCoordinator(DataUpdateCoordinator[AccessToken | None]):
         token = min(ours, key=lambda t: t.expires or datetime.max.replace(tzinfo=dt_util.UTC))
         # Read-only only if every token that could be ours is (it can't tell them apart).
         set_token_read_only(self.hass, self.config_entry, not any(t.can_write for t in ours))
+        set_token_expiring(self.hass, self.config_entry, token.expires)
         return token

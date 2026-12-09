@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "sensor": {
+      "token_expires": {
+        "default": "mdi:key-chain-variant"
+      },
+      "on_hand": {
+        "default": "mdi:fridge-outline"
+      }
+    }
+  },
   "services": {
     "refresh": {
       "service": "mdi:refresh"

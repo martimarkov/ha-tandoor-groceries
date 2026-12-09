@@ -47,3 +47,4 @@ async def test_diagnostics_redact_the_token(
     assert result["shopping"]["entries"] == 13
     assert result["shopping"]["full_reads"] == 1
     assert result["pantry"]["locations"] == ["Fridge", "Freezer", "Cupboard"]
+    assert result["on_hand"] == []

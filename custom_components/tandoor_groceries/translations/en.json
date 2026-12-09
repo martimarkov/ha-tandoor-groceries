@@ -80,6 +80,19 @@
       "shopping_list": {
         "name": "Shopping list"
       }
+    },
+    "sensor": {
+      "token_expires": {
+        "name": "Token expires"
+      },
+      "on_hand": {
+        "name": "On hand",
+        "state_attributes": {
+          "foods": {
+            "name": "Foods"
+          }
+        }
+      }
     }
   },
   "exceptions": {
@@ -151,6 +164,10 @@
     "token_read_only": {
       "title": "The Tandoor token can only read",
       "description": "Tandoor refused a change from Home Assistant because the API token for {username} can only read, so the shopping list can't be changed from Home Assistant. In Tandoor, go to Settings → API, make a token with read and write access, then delete the old one. Home Assistant then asks for the new token. This notice goes away once a change goes through, or at the next daily check of the token."
+    },
+    "token_expiring": {
+      "title": "The Tandoor token runs out on {date}",
+      "description": "The API token Home Assistant uses for {username} runs out on {date}. After that Tandoor refuses it and the shopping list stops updating. In Tandoor, go to Settings → API, make a new token with read and write access, then delete the old one; Home Assistant then asks for the new token. This notice goes away at the first daily check after that."
     }
   },
   "services": {

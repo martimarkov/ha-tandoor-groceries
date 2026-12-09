@@ -5,9 +5,11 @@ Setting up a config entry:
 1. reads the token user's active space (who, which household). A refused token (401/403)
    starts reauth; an unreachable Tandoor makes Home Assistant retry later;
 2. reads the shopping list in full, the Pantry, and our token's expiry and scope
-   (coordinator.py); the token is read again daily, raising a notice if it can only read;
+   (coordinator.py); the token is read again daily, raising a notice if it can only read or
+   runs out within 14 days;
 3. loads the list of foods Home Assistant marked on hand (onhand.py);
-4. sets up the platforms;
+4. sets up the platforms: the to-do list, and the sensors for the token's expiry and the
+   foods marked on hand;
 5. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
@@ -42,7 +44,7 @@ from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .writer import ShoppingWriter
 
-PLATFORMS: list[Platform] = [Platform.TODO]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.TODO]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 

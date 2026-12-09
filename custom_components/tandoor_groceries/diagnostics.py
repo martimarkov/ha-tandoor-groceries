@@ -1,7 +1,8 @@
 """Diagnostics: what the integration last read from Tandoor, without the token.
 
 The token is redacted, and so is anything that ends in its last 4 characters. Shopping entries
-and the Pantry appear as counts, plus the food names on the list.
+and the Pantry appear as counts, plus the food names on the list and the foods Home Assistant
+marked on hand.
 """
 
 from __future__ import annotations
@@ -70,6 +71,10 @@ async def async_get_config_entry_diagnostics(
             "entries": len(pantry.data.entries) if pantry.data else None,
             "units": len(pantry.data.units) if pantry.data else None,
         },
+        "on_hand": [
+            {"food_id": food.food_id, "name": food.name, "since": _iso(food.since)}
+            for food in data.onhand.foods
+        ],
         "token": {
             "last_update_success": data.token.last_update_success,
             "found": token is not None,

@@ -1,5 +1,6 @@
 """Repair notices that need no form: Tandoor's own Home Assistant connector, a full list,
-Tandoor's "add to on hand when ticked" setting turned on, and a token that can only read.
+Tandoor's "add to on hand when ticked" setting turned on, a token that can only read, and a token
+that runs out within 14 days.
 
 (Notices with a fix form, such as "Tesco login needed", will live in repairs.py: Home Assistant
 treats a repairs.py without ``async_create_fix_flow`` as broken.)
@@ -7,9 +8,12 @@ treats a repairs.py without ``async_create_fix_flow`` as broken.)
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_USERNAME,
@@ -17,8 +21,15 @@ from .const import (
     ISSUE_ADD_ONHAND,
     ISSUE_CONNECTOR,
     ISSUE_LIST_FULL,
+    ISSUE_TOKEN_EXPIRING,
     ISSUE_TOKEN_READ_ONLY,
     LOGGER,
+    TOKEN_EXPIRY_WARNING,
+)
+
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
 )
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 
@@ -148,4 +159,31 @@ def set_token_read_only(hass: HomeAssistant, entry: ConfigEntry, read_only: bool
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_TOKEN_READ_ONLY,
         translation_placeholders={"username": entry.data.get(CONF_USERNAME, "")},
+    )
+
+
+def set_token_expiring(hass: HomeAssistant, entry: ConfigEntry, expires: datetime | None) -> None:
+    """Raise "The Tandoor token runs out on <date>" from 14 days before; clear it otherwise.
+
+    The daily token read calls this. A new token (reauth reloads the entry) has a later date,
+    or none, so the notice goes at the first read after it.
+    """
+    issue_id = _issue_id(ISSUE_TOKEN_EXPIRING, entry)
+    if expires is None or expires - dt_util.utcnow() > TOKEN_EXPIRY_WARNING:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    day = dt_util.as_local(expires)
+    LOGGER.warning("The Tandoor token for %s runs out on %s", entry.data.get(CONF_USERNAME), day)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_TOKEN_EXPIRING,
+        translation_placeholders={
+            "username": entry.data.get(CONF_USERNAME, ""),
+            "date": f"{day.day} {_MONTHS[day.month - 1]} {day.year}",
+        },
     )
