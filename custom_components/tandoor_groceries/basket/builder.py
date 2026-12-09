@@ -1,0 +1,368 @@
+"""The basket proposal: the open shopping lines turned into shop products (PLAN.md 5.2 to 5.4).
+
+``async_build_proposal`` takes the merged shopping lines (shopping/merge.py) and asks the
+gateway twice at most: one ``lookup`` for the remembered products, one ``search_batch`` for
+everything else.
+
+- **Left out, and listed:** ticked lines; covered lines ("have enough": the Pantry holds all
+  of it); "check units" lines, unless their food is in ``buy_anyway`` (then the whole need is
+  bought, the Pantry ignored).
+- **Remembered foods** are re-priced by product id. A product that is gone, out of stock or
+  without a price is searched for instead, flagged "usual product unavailable". A fixed
+  quantity rule wins over the pack count.
+- **Other foods** are searched for (5 candidates each), by the remembered search hint if there
+  is one, else the food's name. A failed query leaves its lines unmatched, with the reason; if
+  the whole search fails, the gateway's error is raised.
+- **Two foods on one product** become one line. When all their needs are in the same kind of
+  unit and the packs can be counted, the packs are counted again for the combined need;
+  otherwise their quantities are added.
+
+The result is a ``Proposal``. Its ``fingerprint`` is a SHA-256 over the retailer, the slot and
+every line's foods, product, quantity and unit price: any change to the basket changes it.
+``Proposal.prepare_body`` gives the exact /v1/prepare body.
+
+No Home Assistant imports: the memory is anything with ``get(retailer, food_id)``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, Literal
+
+from ..gateway.api import GatewayClient, PrepareLine, prepare_body
+from ..gateway.models import LookupResult, Product, QueryError
+from ..shopping.merge import ShoppingLine
+from .matching import (
+    MANY_PACKS,
+    MAX_QTY,
+    Flag,
+    Match,
+    Need,
+    PackCount,
+    choose,
+    match,
+    need_for,
+    pack_count,
+    per_pack,
+)
+from .memory import Remembered
+
+SEARCH_CANDIDATES = 5
+
+type Source = Literal["memory", "search"]
+type LeftOutReason = Literal["ticked", "covered", "check_units"]
+type UnmatchedReason = Literal["search_failed", "nothing_found", "none_available"]
+
+
+@dataclass(frozen=True, slots=True)
+class LeftOut:
+    """A shopping line not in the basket, and why."""
+
+    line: ShoppingLine
+    reason: LeftOutReason
+
+
+@dataclass(frozen=True, slots=True)
+class Unmatched:
+    """A shopping line no product was found for."""
+
+    line: ShoppingLine
+    query: str
+    reason: UnmatchedReason
+    message: str
+    error: QueryError | None = None
+    """The gateway's error for a failed search."""
+    flags: frozenset[Flag] = frozenset()
+    """USUAL_UNAVAILABLE when a remembered product was gone and the search found nothing."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalLine:
+    """One product in the basket, for one or more foods."""
+
+    lines: tuple[ShoppingLine, ...]
+    """The shopping lines it buys for."""
+    product: Product
+    qty: int
+    unit_price: Decimal
+    source: Source
+    """memory: the remembered product; search: chosen by search (also when merged with one)."""
+    flags: frozenset[Flag] = frozenset()
+    alternatives: tuple[Match, ...] = ()
+    query: str | None = None
+    """What was searched, for lines found by search."""
+
+    @property
+    def product_uid(self) -> str:
+        """The shop's product id."""
+        return self.product.product_uid
+
+    @property
+    def food_ids(self) -> tuple[int, ...]:
+        """The Tandoor foods it buys for, each once."""
+        return tuple(dict.fromkeys(line.food.id for line in self.lines))
+
+    @property
+    def food_names(self) -> tuple[str, ...]:
+        """The foods' names, each once."""
+        return tuple(dict.fromkeys(line.food.name for line in self.lines))
+
+    @property
+    def line_total(self) -> Decimal:
+        """What ``qty`` packs cost."""
+        return self.unit_price * self.qty
+
+
+@dataclass(frozen=True, slots=True)
+class Proposal:
+    """A basket to approve."""
+
+    retailer: str
+    slot_id: str | None
+    lines: tuple[ProposalLine, ...]
+    left_out: tuple[LeftOut, ...] = ()
+    unmatched: tuple[Unmatched, ...] = ()
+    total: Decimal = Decimal(0)
+    fingerprint: str = field(default="")
+
+    @property
+    def short_fingerprint(self) -> str:
+        """The fingerprint's first 8 characters, shown on the card and in the notification."""
+        return self.fingerprint[:8]
+
+    @property
+    def flagged(self) -> bool:
+        """Something needs a look before approval: a flagged line or an unmatched one."""
+        return bool(self.unmatched) or any(line.flags for line in self.lines)
+
+    def prepare_body(
+        self, approval_id: str, mode: str, limit: Decimal | int | float
+    ) -> dict[str, Any]:
+        """Return the exact /v1/prepare body for this basket, with each approved unit price."""
+        return prepare_body(
+            self.retailer,
+            approval_id=approval_id,
+            fingerprint=self.fingerprint,
+            approved_total=self.total,
+            limit=limit,
+            lines=[PrepareLine(line.product_uid, line.qty, line.unit_price) for line in self.lines],
+            mode=mode,
+        )
+
+
+def fingerprint(retailer: str, slot_id: str | None, lines: Iterable[ProposalLine]) -> str:
+    """SHA-256 over the retailer, the slot and every line's foods, product, qty and unit price."""
+    payload = {
+        "retailer": retailer,
+        "slot": slot_id,
+        "lines": sorted(
+            (
+                {
+                    "foods": sorted(line.food_ids),
+                    "product": line.product_uid,
+                    "qty": line.qty,
+                    "unit_price": f"{line.unit_price:.2f}",
+                }
+                for line in lines
+            ),
+            key=lambda x: (x["product"], x["foods"]),
+        ),
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# -- building ---------------------------------------------------------------------------------
+
+
+def is_covered(line: ShoppingLine) -> bool:
+    """The Pantry holds all of an open line's need ("have enough")."""
+    return not line.checked and not line.check_units and line.need > 0 and line.buy <= 0
+
+
+def line_need(line: ShoppingLine) -> Need:
+    """What a line asks for: ``buy``, or the whole need on a "check units" line bought anyway."""
+    amount = line.need if line.check_units else line.buy
+    return need_for(amount, line.unit, is_count_unit=line.is_count_unit)
+
+
+@dataclass(slots=True)
+class _Part:
+    """One shopping line's product, before lines on the same product are merged."""
+
+    line: ShoppingLine
+    need: Need
+    match: Match
+    source: Source
+    fixed: bool
+    alternatives: tuple[Match, ...] = ()
+    query: str | None = None
+
+
+async def async_build_proposal(
+    client: GatewayClient,
+    memory: Remembered,
+    retailer: str,
+    lines: Iterable[ShoppingLine],
+    *,
+    buy_anyway: Collection[int] = frozenset(),
+    slot_id: str | None = None,
+) -> Proposal:
+    """Build the basket for ``retailer`` from the shopping lines (see the module notes)."""
+    left_out: list[LeftOut] = []
+    wanted: list[ShoppingLine] = []
+    for line in lines:
+        if line.checked:
+            left_out.append(LeftOut(line, "ticked"))
+        elif line.check_units and line.food.id not in buy_anyway:
+            left_out.append(LeftOut(line, "check_units"))
+        elif is_covered(line):
+            left_out.append(LeftOut(line, "covered"))
+        else:
+            wanted.append(line)
+
+    remembered = {line.food.id: memory.get(retailer, line.food.id) for line in wanted}
+    uids = [rec.product_uid for rec in remembered.values() if rec is not None]
+    looked_up = await client.lookup(retailer, uids) if uids else {}
+
+    parts: list[_Part] = []
+    to_search: list[tuple[ShoppingLine, str, bool]] = []  # line, query, usual unavailable
+    for line in wanted:
+        need = line_need(line)
+        rec = remembered[line.food.id]
+        if rec is not None:
+            product = _available(looked_up.get(rec.product_uid))
+            if product is not None:
+                fixed = rec.quantity if isinstance(rec.quantity, int) else None
+                found = match(product, need, rec.hint or line.food.name, quantity=fixed)
+                parts.append(_Part(line, need, found, "memory", fixed is not None))
+                continue
+        query = (rec.hint if rec is not None and rec.hint else None) or line.food.name
+        to_search.append((line, query, rec is not None))
+
+    unmatched: list[Unmatched] = []
+    if to_search:
+        queries = list(dict.fromkeys(query for _, query, _ in to_search))
+        results = await client.search_batch(retailer, queries, limit=SEARCH_CANDIDATES)
+        by_query = dict(zip(queries, results, strict=True))
+        for line, query, usual_gone in to_search:
+            extra = frozenset({Flag.USUAL_UNAVAILABLE}) if usual_gone else frozenset()
+            result = by_query[query]
+            if result.error is not None:
+                unmatched.append(
+                    Unmatched(line, query, "search_failed", result.error.message, result.error,
+                              extra)
+                )
+                continue
+            need = line_need(line)
+            chosen, alternatives = choose(query, need, result.candidates)
+            if chosen is None:
+                reason: UnmatchedReason = "none_available" if result.candidates else "nothing_found"
+                message = (
+                    f'Nothing found for "{query}"'
+                    if reason == "nothing_found"
+                    else f'Nothing for "{query}" is in stock with a price'
+                )
+                unmatched.append(Unmatched(line, query, reason, message, None, extra))
+                continue
+            chosen = _with_flags(chosen, extra)
+            parts.append(_Part(line, need, chosen, "search", False, alternatives, query))
+
+    proposal_lines = _merge(parts)
+    total = sum((line.line_total for line in proposal_lines), Decimal(0))
+    return Proposal(
+        retailer=retailer,
+        slot_id=slot_id,
+        lines=tuple(proposal_lines),
+        left_out=tuple(left_out),
+        unmatched=tuple(unmatched),
+        total=total,
+        fingerprint=fingerprint(retailer, slot_id, proposal_lines),
+    )
+
+
+def _available(result: LookupResult | None) -> Product | None:
+    """The looked-up product, if it can still be bought: found, not out of stock, priced."""
+    if result is None or not result.found or result.product is None:
+        return None
+    product = result.product
+    if product.in_stock is False or product.price is None:
+        return None
+    return product
+
+
+def _with_flags(m: Match, extra: frozenset[Flag]) -> Match:
+    if not extra:
+        return m
+    return Match(m.product, m.pack, m.qty, m.leftover, m.score, m.flags | extra)
+
+
+def _merge(parts: Sequence[_Part]) -> list[ProposalLine]:
+    """One line per product: parts on the same product are merged, in first-seen order."""
+    groups: dict[str, list[_Part]] = {}
+    for part in parts:
+        groups.setdefault(part.match.product.product_uid, []).append(part)
+
+    out: list[ProposalLine] = []
+    for group in groups.values():
+        first = group[0]
+        product = first.match.product
+        if product.price is None:  # never: lookups and searches both drop unpriced products
+            continue
+        flags: set[Flag] = set()
+        for part in group:
+            flags |= part.match.flags
+        qty = first.match.qty
+        if len(group) > 1:
+            recount = _recount(group)
+            if recount is not None:
+                qty = recount.qty
+                flags = (flags - {Flag.CHECK_QUANTITY, Flag.MANY_PACKS}) | recount.flags
+            else:
+                qty = sum(part.match.qty for part in group)
+                if qty > MAX_QTY:
+                    qty = MAX_QTY
+                    flags.add(Flag.CHECK_QUANTITY)
+                if qty > MANY_PACKS:
+                    flags.add(Flag.MANY_PACKS)
+        alternatives: dict[str, Match] = {}
+        for part in group:
+            for alt in part.alternatives:
+                if alt.product.product_uid != product.product_uid:
+                    alternatives.setdefault(alt.product.product_uid, alt)
+        source: Source = "memory" if all(p.source == "memory" for p in group) else "search"
+        out.append(
+            ProposalLine(
+                lines=tuple(p.line for p in group),
+                product=product,
+                qty=qty,
+                unit_price=product.price,
+                source=source,
+                flags=frozenset(flags),
+                alternatives=tuple(alternatives.values()),
+                query=next((p.query for p in group if p.query), None),
+            )
+        )
+    return out
+
+
+def _recount(group: Sequence[_Part]) -> PackCount | None:
+    """Count packs again for the combined need of several lines on one product.
+
+    Only when every line counts packs ("auto", not a fixed rule), all needs are of one kind and
+    above 0, and the pack can be counted against them; otherwise None (the quantities are added).
+    """
+    first = group[0]
+    if (
+        any(part.fixed for part in group)
+        or len({part.need.kind for part in group}) != 1
+        or not all(part.need.amount > 0 for part in group)
+        or not per_pack(first.need, first.match.pack)
+    ):
+        return None
+    combined = Need(sum(p.need.amount for p in group), first.need.kind, first.need.unit)
+    return pack_count(combined, first.match.pack)

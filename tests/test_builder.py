@@ -1,0 +1,396 @@
+"""The basket proposal from shopping lines, against the fake gateway (PLAN.md 5.2 to 5.4)."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import AsyncIterator, Iterable
+from decimal import Decimal
+
+import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+
+from custom_components.tandoor_groceries.basket.builder import (
+    Proposal,
+    async_build_proposal,
+)
+from custom_components.tandoor_groceries.basket.matching import Flag
+from custom_components.tandoor_groceries.basket.memory import ProductMemory, RememberedProduct
+from custom_components.tandoor_groceries.gateway.api import GatewayClient, GatewayUpstreamError
+from custom_components.tandoor_groceries.gateway.models import PrepareResult, Product
+from custom_components.tandoor_groceries.shopping.merge import ShoppingLine
+from custom_components.tandoor_groceries.tandoor.models import Food
+
+from .fake_gateway import CATALOGUE, GATEWAY_TOKEN, GATEWAY_URL, FakeGateway
+
+PRODUCTS = {p["product_uid"]: Product.from_api(p) for p in CATALOGUE}
+
+ONION = Food(id=8, name="onion")
+MINCE = Food(id=12, name="mince")
+BEEF_MINCE = Food(id=13, name="beef mince")
+FLOUR = Food(id=40, name="flour")
+CHEDDAR = Food(id=51, name="cheddar")
+MATURE_CHEDDAR = Food(id=52, name="mature cheddar")
+GARLIC = Food(id=60, name="garlic")
+EGGS = Food(id=70, name="eggs")
+FREE_RANGE_EGGS = Food(id=71, name="free range eggs")
+MILK = Food(id=80, name="milk")
+UNICORN = Food(id=99, name="unicorn")
+
+
+def line(
+    food: Food,
+    need: float,
+    unit: str | None = None,
+    *,
+    have: float = 0.0,
+    checked: bool = False,
+    check_units: bool = False,
+) -> ShoppingLine:
+    """A shopping line as merge() makes it (no unit: the count unit)."""
+    buy = 0.0 if checked else need if check_units else max(0.0, need - have)
+    return ShoppingLine(
+        food=food,
+        unit=unit or "piece",
+        is_count_unit=unit in (None, "piece"),
+        checked=checked,
+        need=need,
+        have=have,
+        buy=buy,
+        check_units=check_units,
+        entries=(),
+    )
+
+
+class Memory:
+    """A product memory in a dict, for tests that don't need Home Assistant's storage."""
+
+    def __init__(self, records: dict[tuple[str, int], RememberedProduct] | None = None) -> None:
+        self.records = records or {}
+
+    def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
+        return self.records.get((retailer, food_id))
+
+
+def remembered(uid: str, **kwargs: object) -> RememberedProduct:
+    return RememberedProduct.from_product(PRODUCTS[uid], **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def gateway(aioclient_mock: AiohttpClientMocker) -> FakeGateway:
+    fake = FakeGateway()
+    fake.register(aioclient_mock)
+    return fake
+
+
+@pytest.fixture
+async def gw(aioclient_mock: AiohttpClientMocker) -> AsyncIterator[GatewayClient]:
+    session = aioclient_mock.create_session(asyncio.get_running_loop())
+    try:
+        yield GatewayClient(session, GATEWAY_URL, GATEWAY_TOKEN)
+    finally:
+        await session.close()
+
+
+async def build(
+    gw: GatewayClient,
+    lines: Iterable[ShoppingLine],
+    memory: Memory | ProductMemory | None = None,
+    **kwargs: object,
+) -> Proposal:
+    return await async_build_proposal(gw, memory or Memory(), "fake", lines, **kwargs)  # type: ignore[arg-type]
+
+
+def products(proposal: Proposal) -> list[tuple[str, int]]:
+    return [(x.product_uid, x.qty) for x in proposal.lines]
+
+
+# -- left out -------------------------------------------------------------------------------------
+
+
+async def test_ticked_covered_and_check_units_lines_are_left_out(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    ticked = line(MILK, 1, "l", checked=True)
+    covered = line(ONION, 3, have=4)
+    check_units = line(FLOUR, 500, "g", check_units=True)
+
+    proposal = await build(gw, [ticked, covered, check_units])
+
+    assert proposal.lines == ()
+    assert [(x.line, x.reason) for x in proposal.left_out] == [
+        (ticked, "ticked"), (covered, "covered"), (check_units, "check_units"),
+    ]
+    assert proposal.total == 0
+    assert gateway.requests == []  # nothing to look up or search
+
+
+async def test_buy_anyway_buys_the_whole_need(gateway: FakeGateway, gw: GatewayClient) -> None:
+    flour = line(FLOUR, 2000, "g", check_units=True)
+
+    proposal = await build(gw, [flour], buy_anyway={FLOUR.id})
+
+    assert products(proposal) == [("fake-plain-flour-1500g", 2)]
+    assert proposal.left_out == ()
+
+
+async def test_part_covered_buys_the_rest(gateway: FakeGateway, gw: GatewayClient) -> None:
+    proposal = await build(gw, [line(ONION, 5, have=2)])
+
+    assert products(proposal) == [("fake-onion-loose", 3)]
+
+
+async def test_a_line_typed_without_an_amount_is_1_pack(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(gw, [line(MILK, 0)])
+
+    assert products(proposal) == [("fake-milk-4pt", 1)]
+    assert proposal.lines[0].flags == {Flag.NEW}
+
+
+# -- memory first ---------------------------------------------------------------------------------
+
+
+async def test_remembered_foods_come_first(gateway: FakeGateway, gw: GatewayClient) -> None:
+    memory = Memory({("fake", ONION.id): remembered("fake-onions-3")})
+
+    proposal = await build(gw, [line(ONION, 3), line(MINCE, 1, "kg")], memory)
+
+    onion, mince = proposal.lines
+    # Memory says the 3-pack, not 3 loose onions.
+    assert (onion.product_uid, onion.qty, onion.source) == ("fake-onions-3", 1, "memory")
+    assert onion.flags == frozenset()
+    assert onion.query is None
+    assert (mince.product_uid, mince.qty, mince.source) == ("fake-mince-500g", 2, "search")
+    assert mince.flags == {Flag.NEW}
+    assert [a.product.product_uid for a in mince.alternatives] == ["fake-mince-750g"]
+    assert proposal.total == Decimal("8.83")
+    # One lookup for the remembered product, one search for the rest.
+    assert gateway.calls("/v1/products/lookup") == [
+        {"provider": "fake", "product_uids": ["fake-onions-3"]}
+    ]
+    assert gateway.calls("/v1/search-batch") == [
+        {"provider": "fake", "queries": ["mince"], "limit": 5}
+    ]
+
+
+async def test_the_memory_in_home_assistants_storage(
+    hass: HomeAssistant, gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = ProductMemory(hass, "entry-1")
+    await memory.async_load()
+    await memory.remember("fake", ONION.id, remembered("fake-red-onions-3"))
+
+    proposal = await build(gw, [line(ONION, 3)], memory)
+
+    assert products(proposal) == [("fake-red-onions-3", 1)]
+    assert proposal.lines[0].source == "memory"
+
+
+async def test_remembered_prices_are_current(gateway: FakeGateway, gw: GatewayClient) -> None:
+    gateway.products["fake-onions-3"]["price"] = 0.99
+    memory = Memory({("fake", ONION.id): remembered("fake-onions-3")})
+
+    proposal = await build(gw, [line(ONION, 3)], memory)
+
+    assert proposal.lines[0].unit_price == Decimal("0.99")
+
+
+async def test_a_fixed_quantity_rule_wins(gateway: FakeGateway, gw: GatewayClient) -> None:
+    memory = Memory({("fake", EGGS.id): remembered("fake-eggs-6", quantity=3)})
+
+    proposal = await build(gw, [line(EGGS, 6)], memory)
+
+    assert products(proposal) == [("fake-eggs-6", 3)]
+    assert proposal.lines[0].flags == frozenset()
+
+
+@pytest.mark.parametrize(
+    "make_unavailable",
+    [
+        pytest.param(lambda g: g.products["fake-cheddar-400g"].update(in_stock=False),
+                     id="out of stock"),
+        pytest.param(lambda g: g.products["fake-cheddar-400g"].update(price=None, in_stock=True),
+                     id="no price"),
+        pytest.param(lambda g: g.products.pop("fake-cheddar-400g"), id="gone"),
+    ],
+)
+async def test_usual_product_unavailable(
+    gateway: FakeGateway, gw: GatewayClient, make_unavailable: object
+) -> None:
+    make_unavailable(gateway)  # type: ignore[operator]
+    memory = Memory({("fake", CHEDDAR.id): remembered("fake-cheddar-400g")})
+
+    proposal = await build(gw, [line(CHEDDAR, 400, "g")], memory)
+
+    (cheddar,) = proposal.lines
+    assert (cheddar.product_uid, cheddar.qty, cheddar.source) == (
+        "fake-mild-cheddar-400g", 1, "search",
+    )
+    assert cheddar.flags == {Flag.NEW, Flag.USUAL_UNAVAILABLE}
+
+
+async def test_the_remembered_hint_is_searched(gateway: FakeGateway, gw: GatewayClient) -> None:
+    gateway.products["fake-onions-3"]["in_stock"] = False
+    memory = Memory(
+        {("fake", ONION.id): remembered("fake-onions-3", hint="red onions")}
+    )
+
+    proposal = await build(gw, [line(ONION, 3)], memory)
+
+    assert products(proposal) == [("fake-red-onions-3", 1)]
+    assert proposal.lines[0].query == "red onions"
+    assert gateway.calls("/v1/search-batch")[0]["queries"] == ["red onions"]
+
+
+# -- search ---------------------------------------------------------------------------------------
+
+
+async def test_a_failed_query_leaves_its_line_unmatched(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    gateway.query_errors["garlic"] = {
+        "status": 502, "code": "upstream", "kind": "outage", "message": "The shop is down.",
+    }
+    garlic = line(GARLIC, 6, "clove")
+
+    proposal = await build(gw, [garlic, line(MINCE, 500, "g")])
+
+    assert products(proposal) == [("fake-mince-500g", 1)]
+    (unmatched,) = proposal.unmatched
+    assert (unmatched.line, unmatched.query) == (garlic, "garlic")
+    assert unmatched.reason == "search_failed"
+    assert unmatched.message == "The shop is down."
+    assert unmatched.error is not None and unmatched.error.kind == "outage"
+    assert proposal.flagged
+
+
+async def test_when_the_whole_search_fails_the_build_fails(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    gateway.query_errors["garlic"] = {
+        "status": 502, "code": "upstream", "kind": "auth", "message": "Logged out.",
+    }
+    with pytest.raises(GatewayUpstreamError) as err:
+        await build(gw, [line(GARLIC, 6, "clove")])
+    assert err.value.kind == "auth"
+
+
+async def test_nothing_found_and_nothing_available(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(gw, [line(UNICORN, 1), line(MATURE_CHEDDAR, 400, "g")])
+
+    assert proposal.lines == ()
+    assert [(u.query, u.reason) for u in proposal.unmatched] == [
+        ("unicorn", "nothing_found"), ("mature cheddar", "none_available"),
+    ]
+
+
+async def test_one_query_per_food_and_hint(gateway: FakeGateway, gw: GatewayClient) -> None:
+    proposal = await build(gw, [line(FLOUR, 500, "g"), line(FLOUR, 1, "cup")])
+
+    assert gateway.calls("/v1/search-batch")[0]["queries"] == ["flour"]
+    # Both lines are on the same bag: 1 for the 500 g, and 1 to check for the cup.
+    (flour,) = proposal.lines
+    assert (flour.product_uid, flour.qty) == ("fake-plain-flour-1500g", 2)
+    assert Flag.CHECK_QUANTITY in flour.flags
+
+
+# -- merging --------------------------------------------------------------------------------------
+
+
+async def test_two_foods_on_one_product_are_one_line(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    mince, beef_mince = line(MINCE, 250, "g"), line(BEEF_MINCE, 200, "g")
+
+    proposal = await build(gw, [mince, beef_mince])
+
+    (merged,) = proposal.lines
+    assert merged.product_uid == "fake-mince-500g"
+    assert merged.food_ids == (MINCE.id, BEEF_MINCE.id)
+    assert merged.food_names == ("mince", "beef mince")
+    assert merged.lines == (mince, beef_mince)
+    # 450 g together is one 500 g pack, not one each.
+    assert merged.qty == 1
+    assert proposal.total == Decimal("3.99")
+
+
+async def test_merged_lines_with_a_fixed_rule_add_up(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = Memory({("fake", EGGS.id): remembered("fake-eggs-6", quantity=2)})
+
+    proposal = await build(gw, [line(EGGS, 6), line(FREE_RANGE_EGGS, 6)], memory)
+
+    (eggs,) = proposal.lines
+    assert (eggs.product_uid, eggs.qty, eggs.source) == ("fake-eggs-6", 3, "search")
+    assert eggs.food_ids == (EGGS.id, FREE_RANGE_EGGS.id)
+    assert eggs.flags == {Flag.NEW}
+
+
+# -- fingerprint and the prepare body -------------------------------------------------------------
+
+
+async def test_the_fingerprint(gateway: FakeGateway, gw: GatewayClient) -> None:
+    lines = [line(ONION, 3), line(MINCE, 1, "kg")]
+
+    first = await build(gw, lines, slot_id="fake-2026-12-10-08")
+    same = await build(gw, list(reversed(lines)), slot_id="fake-2026-12-10-08")
+    more = await build(gw, [line(ONION, 4), line(MINCE, 1, "kg")], slot_id="fake-2026-12-10-08")
+    other_slot = await build(gw, lines, slot_id="fake-2026-12-11-08")
+    gateway.products["fake-mince-500g"]["price"] = 4.05
+    dearer = await build(gw, lines, slot_id="fake-2026-12-10-08")
+
+    assert re.fullmatch(r"[0-9a-f]{64}", first.fingerprint)
+    assert first.short_fingerprint == first.fingerprint[:8]
+    assert same.fingerprint == first.fingerprint
+    assert products(more) != products(first)
+    assert more.fingerprint != first.fingerprint
+    assert other_slot.fingerprint != first.fingerprint
+    assert dearer.fingerprint != first.fingerprint
+
+
+async def test_the_prepare_body(gateway: FakeGateway, gw: GatewayClient) -> None:
+    memory = Memory({("fake", EGGS.id): remembered("fake-eggs-6", quantity=2)})
+    proposal = await build(
+        gw,
+        [line(ONION, 3), line(MINCE, 250, "g"), line(BEEF_MINCE, 200, "g"), line(EGGS, 6),
+         line(FREE_RANGE_EGGS, 6), line(MILK, 2, "l"), line(FLOUR, 120, "kg")],
+        memory,
+    )
+
+    body = proposal.prepare_body("c1-test-0001", "dry", Decimal(150))
+
+    uids = [x["product_uid"] for x in body["lines"]]
+    assert len(uids) == len(set(uids)) == len(proposal.lines)
+    assert all(1 <= x["qty"] <= 99 for x in body["lines"])
+    assert body["approval"] == {
+        "id": "c1-test-0001", "fingerprint": proposal.fingerprint,
+        "approved_total": float(proposal.total), "limit": 150.0,
+    }
+    assert {x["product_uid"]: x["price"] for x in body["lines"]} == {
+        x.product_uid: float(x.unit_price) for x in proposal.lines
+    }
+    # 120 kg of flour is 80 bags: allowed (up to 99), but flagged.
+    flour = next(x for x in proposal.lines if x.product_uid == "fake-plain-flour-1500g")
+    assert flour.qty == 80
+    assert Flag.MANY_PACKS in flour.flags
+
+    # The fake gateway checks it the way the real one does, and prepares it.
+    job = await gw.wait_job((await gw.prepare(body)).job_id, interval=0)
+    result = PrepareResult.from_api(job.result or {})
+    assert result.repriced_total == proposal.total
+    assert result.fingerprint == proposal.fingerprint
+
+
+async def test_an_empty_basket_has_nothing_to_prepare(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(gw, [line(UNICORN, 1)])
+
+    with pytest.raises(ValueError):
+        proposal.prepare_body("c1-test-0001", "dry", 150)
