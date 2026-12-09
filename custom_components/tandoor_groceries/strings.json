@@ -9,7 +9,7 @@
           "api_token": "API token"
         },
         "data_description": {
-          "url": "The address Tandoor answers on, for example https://tandoor.example.com",
+          "url": "The address you open Tandoor at, starting with http:// or https://",
           "api_token": "Starts with tda_"
         }
       },
@@ -30,7 +30,7 @@
           "url": "Tandoor address"
         },
         "data_description": {
-          "url": "For example https://tandoor.example.com, or Tandoor's address on the home network"
+          "url": "The new address you open Tandoor at, starting with http:// or https://. It can be Tandoor's address on the home network."
         }
       }
     },

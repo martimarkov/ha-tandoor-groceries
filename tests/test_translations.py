@@ -18,6 +18,28 @@ def test_english_translation_matches_strings() -> None:
     assert load("translations/en.json") == load("strings.json")
 
 
+# hassfest (Home Assistant's checker) refuses any translation text holding a URL: this is its RE_URL
+# (script/hassfest/translations.py). Text such as "starting with http:// or https://" is fine.
+RE_URL = re.compile(
+    r"(((ftp|ftps|scp|http|https|mqtt|mqtts|socket|socks5):\/\/|www\.)"
+    r"[a-z0-9]+([\-\.]{1}[a-z0-9]+)*\.[a-z]{2,5}(:[0-9]{1,5})?(\/.*)?)",
+    re.IGNORECASE,
+)
+
+
+def _texts(value: object, path: str = "") -> list[tuple[str, str]]:
+    if isinstance(value, dict):
+        return [item for key, sub in value.items() for item in _texts(sub, f"{path}.{key}")]
+    return [(path, value)] if isinstance(value, str) else []
+
+
+def test_no_text_holds_a_url() -> None:
+    """hassfest refuses URLs in translations; an example address would also be a real one."""
+    assert RE_URL.search("for example https://tandoor.example.org")  # the pattern still works
+    found = [(path, text) for path, text in _texts(load("strings.json")) if RE_URL.search(text)]
+    assert found == []
+
+
 def test_every_flow_error_and_abort_has_text() -> None:
     source = (COMPONENT / "config_flow.py").read_text()
     used_errors = set(re.findall(r'CheckFailed\("(\w+)"\)', source)) | {"unknown"}
