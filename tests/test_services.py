@@ -49,6 +49,7 @@ async def test_registered_without_any_entry(hass: HomeAssistant) -> None:
     for service, data in (
         ("have_it", {"item_id": "food-8"}),
         ("set_on_hand", {"food_id": 8, "on_hand": True}),
+        ("book_in", {"food_id": 8, "amount": 1}),
     ):
         assert hass.services.has_service(DOMAIN, service)
         with pytest.raises(ServiceValidationError):

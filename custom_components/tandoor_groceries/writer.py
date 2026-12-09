@@ -27,6 +27,13 @@ The actions follow the same rules, under the same lock:
   (``food/batch_update``), then the on-hand store (onhand.py) records it; the list is read again.
 - ``async_set_on_hand``: the on-hand guard, then on hand set or cleared for the food (with
   ``on_hand`` false, this is "Need it again"), then the store follows.
+- ``async_book_in`` (PLAN.md 3.8): one Pantry entry, created with POST, the only Pantry write
+  Home Assistant ever makes (no PATCH, no DELETE). The place must be one of our household's,
+  read fresh so its exact current name is sent; a food given by id is read for its exact
+  current name too (Tandoor renames whatever is sent under another name). With a note, the
+  food's Pantry entries (empty ones too) are read first, and an entry with the same note means
+  it was booked already: nothing is created, so running it twice is safe. The Pantry is read
+  again afterwards. It doesn't touch the shopping list, so the on-hand guard doesn't apply.
 """
 
 from __future__ import annotations
@@ -35,6 +42,8 @@ import asyncio
 import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import date
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -46,6 +55,7 @@ from homeassistant.exceptions import (
 from .const import DOMAIN, LOGGER
 from .coordinator import TandoorConfigEntry
 from .issues import set_add_onhand, set_token_read_only
+from .options import PantryOptions
 from .shopping.edits import (
     Bulk,
     Create,
@@ -66,7 +76,7 @@ from .tandoor.api import (
     TandoorNotFoundError,
     TandoorWriteDenied,
 )
-from .tandoor.models import Food
+from .tandoor.models import Food, Location, Unit
 
 CHANGED_IN_TANDOOR = "changed_in_tandoor"
 ADD_ONHAND_ON = "add_onhand_on"
@@ -75,6 +85,9 @@ WRITE_FAILED = "write_failed"
 AUTH_FAILED = "auth_failed"
 NOT_AN_OPEN_ITEM = "not_an_open_item"
 FOOD_NOT_FOUND = "food_not_found"
+NO_LOCATION = "no_location"
+NOT_OUR_LOCATION = "not_our_location"
+UNKNOWN_UNIT = "unknown_unit"
 
 # An open item's id (shopping/items.py): "food-12". Ticked ones end in "-done".
 _OPEN_ITEM_RE = re.compile(r"^food-(\d+)$")
@@ -82,6 +95,23 @@ _OPEN_ITEM_RE = re.compile(r"^food-(\d+)$")
 
 class _Stale(Exception):
     """An entry in the snapshot changed in Tandoor, or is gone."""
+
+
+@dataclass(frozen=True, slots=True)
+class Booking:
+    """What ``book_in`` did: ``created`` False means an entry with the note was there already."""
+
+    created: bool
+    entry_id: int
+
+
+def delivery_note(retailer: str, order_id: str, food_id: int) -> str:
+    """The note a delivered line is booked in with, so booking it twice creates nothing.
+
+    ``ha-delivery <retailer> <order id> food <food id>``, for example
+    ``ha-delivery sainsburys 1234567 food 12`` (PLAN.md 3.8).
+    """
+    return f"ha-delivery {retailer} {order_id} food {int(food_id)}"
 
 
 class ShoppingWriter:
@@ -182,6 +212,99 @@ class ShoppingWriter:
                 else:
                     await store.async_unmark(food.id)
             return food
+
+    # -- the Pantry ---------------------------------------------------------------------------
+
+    async def async_book_in(
+        self,
+        *,
+        food_id: int | None = None,
+        food_name: str | None = None,
+        amount: float,
+        unit: str | None = None,
+        location: str | None = None,
+        expires: date | None = None,
+        note: str | None = None,
+    ) -> Booking:
+        """Book something into the Pantry: one new entry, unless one with ``note`` is there.
+
+        The food is given by id, or by name (found by name or plural, or created by Tandoor).
+        ``unit`` defaults to the count unit and must be one of Tandoor's units (or the count unit).
+        ``location`` is a place id or name of our household, by default the options' place.
+        """
+        async with self._lock:
+            try:
+                async with self._sending("Pantry booking", full_read=False):
+                    place = await self._our_place(location)
+                    unit_name = await self._unit_name(unit)
+                    if food_id is not None:
+                        food: Food | None = await self._food(food_id)
+                    else:
+                        food = await self._client.find_food(food_name or "")
+                    if note and food is not None:
+                        for existing in await self._client.get_inventory_entries(
+                            food.id, include_empty=True
+                        ):
+                            if existing.note == note:
+                                LOGGER.debug("Already booked in as entry %s", existing.id)
+                                return Booking(created=False, entry_id=existing.id)
+                    # A food Tandoor doesn't have yet is sent by name alone, and Tandoor makes it.
+                    name = food.name if food is not None else " ".join((food_name or "").split())
+                    created = await self._client.create_inventory_entry(
+                        location=place,
+                        food_id=food.id if food is not None else None,
+                        food_name=name,
+                        unit_name=unit_name,
+                        amount=amount,
+                        expires=expires,
+                        note=note,
+                    )
+                    self._wrote()
+                    return Booking(created=True, entry_id=created.id)
+            finally:
+                await self._entry.runtime_data.pantry.async_full_refresh()
+
+    async def _our_place(self, wanted: str | None) -> Location:
+        """The Pantry place ``wanted`` (an id or a name) of our household, as Tandoor has it now."""
+        if wanted is None:
+            default = PantryOptions.from_options(self._entry.options).default_location
+            if default is None:
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key=NO_LOCATION)
+            wanted = str(default)
+        key = " ".join(wanted.split())
+        household = self._entry.runtime_data.pantry.household_id
+        for place in await self._client.get_inventory_locations():
+            if household is None or place.household_id != household:
+                continue
+            if (key.isdigit() and place.id == int(key)) or place.name.casefold() == key.casefold():
+                return place
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key=NOT_OUR_LOCATION,
+            translation_placeholders={"location": wanted},
+        )
+
+    async def _unit_name(self, wanted: str | None) -> str:
+        """Tandoor's own name for the unit ``wanted`` (by name or plural), by default the count unit.
+
+        Only units Tandoor has are taken, so a typing slip doesn't make a new unit; the count unit
+        is taken either way, as it was chosen in the options.
+        """
+        count_unit = PantryOptions.from_options(self._entry.options).count_unit
+        name = " ".join((wanted or "").split()) or count_unit
+        pantry = self._entry.runtime_data.pantry.data
+        known = _find_unit(pantry.units if pantry else (), name)
+        if known is None:  # the units are read hourly: one made since may be missing
+            known = _find_unit(await self._client.get_units(), name)
+        if known is not None:
+            return known.name
+        if name.casefold() == count_unit.casefold():
+            return count_unit
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key=UNKNOWN_UNIT,
+            translation_placeholders={"unit": name},
+        )
 
     async def _food(self, food_id: int | None, name: str | None = None) -> Food:
         """The food with this id, or this name or plural; "not found" is shown to the user."""
@@ -314,6 +437,14 @@ class ShoppingWriter:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key=AUTH_FAILED
         ) from err
+
+
+def _find_unit(units: Sequence[Unit], name: str) -> Unit | None:
+    wanted = name.casefold()
+    for unit in units:
+        if wanted in {unit.name.casefold(), (unit.plural_name or "").casefold()}:
+            return unit
+    return None
 
 
 def _planned(make_plan: Callable[[], EditPlan]) -> EditPlan:

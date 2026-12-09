@@ -124,6 +124,15 @@
     },
     "food_not_found": {
       "message": "Tandoor has no food \"{food}\"."
+    },
+    "no_location": {
+      "message": "Say which Pantry place to put it in, or choose a default place in Tandoor Groceries' options."
+    },
+    "not_our_location": {
+      "message": "\"{location}\" isn't one of your household's Pantry places in Tandoor. Give a place's name or id."
+    },
+    "unknown_unit": {
+      "message": "Tandoor has no unit \"{unit}\". Use one of Tandoor's units, or leave the unit out for the count unit."
     }
   },
   "issues": {
@@ -192,6 +201,44 @@
         "on_hand": {
           "name": "On hand",
           "description": "On to mark it on hand, off to clear it."
+        }
+      }
+    },
+    "book_in": {
+      "name": "Book into the Pantry",
+      "description": "Adds an entry to Tandoor's Pantry, for example for a delivered item. With a note, it adds nothing if the food already has a Pantry entry with that note, so running it twice is safe. Answers whether an entry was created, and its id.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food. Give this or the food's name."
+        },
+        "food": {
+          "name": "Food name",
+          "description": "The food's name in Tandoor, or its plural. A food Tandoor doesn't have yet is made. Give this or the food's id."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "How much, more than 0."
+        },
+        "unit": {
+          "name": "Unit",
+          "description": "One of Tandoor's units. Leave it out for the count unit chosen in the options."
+        },
+        "location": {
+          "name": "Pantry place",
+          "description": "The name or id of one of your household's Pantry places. Leave it out for the default place chosen in the options."
+        },
+        "expires": {
+          "name": "Use by",
+          "description": "The date it should be used by."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Up to 256 characters. Deliveries use ha-delivery, the shop, the order number, then food and the food's id, such as \"ha-delivery sainsburys 1234567 food 12\"."
         }
       }
     }

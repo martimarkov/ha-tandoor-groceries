@@ -8,9 +8,15 @@
   Tandoor, and Home Assistant remembers it (onhand.py).
 - ``set_on_hand``: a food (``food_id``, or ``food`` by name) set on hand or, with ``on_hand``
   false ("Need it again"), cleared.
+- ``book_in`` (PLAN.md 3.8): one Pantry entry for a food (``food_id``, or ``food`` by name),
+  ``amount`` above 0, in ``unit`` (the count unit by default), at ``location`` (one of our
+  household's places, by id or name; the options' default place otherwise), with ``expires``
+  and ``note``. With a note, nothing is created if the food already has an entry with that
+  note. It answers ``{"created": bool, "entry_id": int}`` when asked for a response.
 
-The last two act on one config entry: the one named, or the only one there is. They run through
-the writer (writer.py), one change at a time, under the same rules as edits from the to-do list.
+All but ``refresh`` act on one config entry: the one named, or the only one there is. They run
+through the writer (writer.py), one change at a time, under the same rules as edits from the
+to-do list.
 """
 
 from __future__ import annotations
@@ -18,7 +24,13 @@ from __future__ import annotations
 import probatio
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
@@ -30,11 +42,20 @@ from .coordinator import TandoorConfigEntry
 SERVICE_REFRESH = "refresh"
 SERVICE_HAVE_IT = "have_it"
 SERVICE_SET_ON_HAND = "set_on_hand"
+SERVICE_BOOK_IN = "book_in"
 
 ATTR_ITEM_ID = "item_id"
 ATTR_FOOD_ID = "food_id"
 ATTR_FOOD = "food"
 ATTR_ON_HAND = "on_hand"
+ATTR_AMOUNT = "amount"
+ATTR_UNIT = "unit"
+ATTR_LOCATION = "location"
+ATTR_EXPIRES = "expires"
+ATTR_NOTE = "note"
+
+# Tandoor keeps at most 256 characters of a Pantry entry's note.
+NOTE_LENGTH = 256
 
 _ENTRY = {probatio.Optional(ATTR_CONFIG_ENTRY_ID): ConfigEntrySelector({"integration": DOMAIN})}
 _FOOD_ID = probatio.All(probatio.Coerce(int), probatio.Range(min=1))
@@ -60,6 +81,27 @@ SET_ON_HAND_SCHEMA = probatio.All(
             probatio.Optional(ATTR_FOOD_ID): _FOOD_ID,
             probatio.Optional(ATTR_FOOD): _NAME,
             probatio.Required(ATTR_ON_HAND): cv.boolean,
+        }
+    ),
+    probatio.ExactlyOne(ATTR_FOOD_ID, ATTR_FOOD),
+)
+
+
+BOOK_IN_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            **_ENTRY,
+            probatio.Optional(ATTR_FOOD_ID): _FOOD_ID,
+            probatio.Optional(ATTR_FOOD): _NAME,
+            probatio.Required(ATTR_AMOUNT): probatio.All(
+                probatio.Coerce(float), probatio.Range(min=0, min_included=False)
+            ),
+            probatio.Optional(ATTR_UNIT): _NAME,
+            probatio.Optional(ATTR_LOCATION): _NAME,
+            probatio.Optional(ATTR_EXPIRES): cv.date,
+            probatio.Optional(ATTR_NOTE): probatio.All(
+                cv.string, probatio.Strip, probatio.Length(min=1, max=NOTE_LENGTH)
+            ),
         }
     ),
     probatio.ExactlyOne(ATTR_FOOD_ID, ATTR_FOOD),
@@ -114,8 +156,28 @@ def async_setup_services(hass: HomeAssistant) -> None:
             food_name=call.data.get(ATTR_FOOD),
         )
 
+    async def book_in(call: ServiceCall) -> ServiceResponse:
+        entry = _one_entry(hass, call)
+        booking = await entry.runtime_data.writer.async_book_in(
+            food_id=call.data.get(ATTR_FOOD_ID),
+            food_name=call.data.get(ATTR_FOOD),
+            amount=call.data[ATTR_AMOUNT],
+            unit=call.data.get(ATTR_UNIT),
+            location=call.data.get(ATTR_LOCATION),
+            expires=call.data.get(ATTR_EXPIRES),
+            note=call.data.get(ATTR_NOTE),
+        )
+        return {"created": booking.created, "entry_id": booking.entry_id}
+
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_HAVE_IT, have_it, schema=HAVE_IT_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_SET_ON_HAND, set_on_hand, schema=SET_ON_HAND_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_BOOK_IN,
+        book_in,
+        schema=BOOK_IN_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )

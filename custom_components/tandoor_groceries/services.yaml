@@ -50,3 +50,50 @@ set_on_hand:
       default: false
       selector:
         boolean:
+book_in:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: false
+      example: 12
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    food:
+      required: false
+      example: onion
+      selector:
+        text:
+    amount:
+      required: true
+      example: 2
+      selector:
+        number:
+          min: 0.0001
+          step: any
+          mode: box
+    unit:
+      required: false
+      example: piece
+      selector:
+        text:
+    location:
+      required: false
+      example: Fridge
+      selector:
+        text:
+    expires:
+      required: false
+      selector:
+        date:
+    note:
+      required: false
+      example: ha-delivery sainsburys 1234567 food 12
+      selector:
+        text:

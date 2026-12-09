@@ -8,6 +8,9 @@
     },
     "set_on_hand": {
       "service": "mdi:fridge-outline"
+    },
+    "book_in": {
+      "service": "mdi:package-variant-closed-plus"
     }
   }
 }

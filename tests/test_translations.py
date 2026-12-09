@@ -40,6 +40,16 @@ def test_no_text_holds_a_url() -> None:
     assert found == []
 
 
+def test_texts_pass_hassfests_other_rules() -> None:
+    """No HTML (anything like "<shop>" counts), no single-quoted placeholders, no outer spaces."""
+    from homeassistant.helpers import config_validation as cv
+
+    for path, text in _texts(load("strings.json")):
+        cv.string_with_no_html(text)  # raises on "<a...>"
+        assert not re.search(r"'\{\w+\}'", text), path
+        assert text == text.strip(), path
+
+
 def test_every_flow_error_and_abort_has_text() -> None:
     source = (COMPONENT / "config_flow.py").read_text()
     used_errors = set(re.findall(r'CheckFailed\("(\w+)"\)', source)) | {"unknown"}
