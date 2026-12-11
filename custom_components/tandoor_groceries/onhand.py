@@ -7,8 +7,12 @@ with when, in a Store named ``tandoor_groceries.<entry id>.onhand``::
     {"12": {"name": "onion", "since": "2026-12-09T18:00:00+00:00"}}
 
 ``have_it`` and ``set_on_hand`` (writer.py) add to it and take from it after Tandoor took the
-change; ``sensor.tandoor_on_hand`` shows it. A food whose on hand is cleared in Tandoor itself
-stays listed until "Need it again" (``set_on_hand`` with ``on_hand: false``) clears it here.
+change; ``sensor.tandoor_on_hand`` shows it.
+
+Every night at 03:10 ``async_sync_on_hand`` asks Tandoor about each listed food (answer 29): a
+food whose on hand was cleared in Tandoor itself leaves the list, and so does a food Tandoor no
+longer has; a food renamed in Tandoor keeps its place under its new name. A food Tandoor
+can't be asked about just now stays, until the next night.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
+from .tandoor.api import TandoorClient, TandoorError, TandoorNotFoundError
 
 STORE_VERSION = 1
 
@@ -79,8 +84,15 @@ class OnHandStore:
         await self._save()
 
     async def async_unmark(self, food_id: int) -> None:
-        """Forget the food: its on hand was cleared."""
+        """Forget the food: its on hand was cleared, or Tandoor no longer has it."""
         if self._foods.pop(int(food_id), None) is not None:
+            await self._save()
+
+    async def async_rename(self, food_id: int, name: str) -> None:
+        """The food has a new name in Tandoor; it stays marked since the same time."""
+        food = self._foods.get(int(food_id))
+        if food is not None and food.name != name:
+            self._foods[food.food_id] = OnHandFood(food.food_id, name, food.since)
             await self._save()
 
     async def async_remove(self) -> None:
@@ -110,3 +122,22 @@ class OnHandStore:
         )
         for listener in list(self._listeners):
             listener()
+
+
+async def async_sync_on_hand(store: OnHandStore, client: TandoorClient) -> None:
+    """Take off the list the foods no longer on hand in Tandoor, or gone from it (answer 29)."""
+    for listed in store.foods:
+        try:
+            food = await client.get_food(listed.food_id)
+        except TandoorNotFoundError:
+            LOGGER.debug("%s is gone from Tandoor; no longer listed on hand", listed.name)
+            await store.async_unmark(listed.food_id)
+            continue
+        except TandoorError as err:
+            LOGGER.debug("Couldn't ask Tandoor about %s, trying tomorrow: %s", listed.name, err)
+            continue
+        if food.on_hand is False:
+            LOGGER.debug("%s isn't on hand in Tandoor any more", food.name)
+            await store.async_unmark(food.id)
+        elif food.name != listed.name:
+            await store.async_rename(food.id, food.name)

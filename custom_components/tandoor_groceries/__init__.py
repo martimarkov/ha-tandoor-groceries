@@ -14,7 +14,9 @@ Setting up a config entry:
 5. sets up the platforms: the to-do list, and the sensors for the token's expiry and the
    foods marked on hand; with a gateway, also the "Groceries" device's sensors, its shop and
    slot selects, and its "Build basket" button;
-6. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
+6. every night at 03:10, takes off the on-hand list the foods whose on hand was cleared in
+   Tandoor itself, or that Tandoor no longer has (onhand.py);
+7. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
 The actions (services.py) are registered once, in ``async_setup``. Removing the config entry
@@ -30,7 +32,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import (
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -44,6 +49,7 @@ from .const import (
     DOMAIN,
     HOURLY_CHECKS_INTERVAL,
     LOGGER,
+    ON_HAND_SYNC_TIME,
 )
 from .coordinator import (
     GatewayCoordinator,
@@ -58,7 +64,7 @@ from .coordinator import (
 )
 from .gateway.api import GatewayClient
 from .issues import async_check_add_onhand, async_check_connector
-from .onhand import OnHandStore
+from .onhand import OnHandStore, async_sync_on_hand
 from .options import GroceriesOptions
 from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
@@ -155,6 +161,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         """Nothing to do here: the token coordinator updates the notice itself."""
 
     entry.async_on_unload(token_coordinator.async_add_listener(token_read))
+
+    async def sync_on_hand(_now: datetime) -> None:
+        await async_sync_on_hand(onhand, client)
+
+    hour, minute = ON_HAND_SYNC_TIME
+    entry.async_on_unload(
+        async_track_time_change(hass, sync_on_hand, hour=hour, minute=minute, second=0)
+    )
 
     async def hourly_checks(_now: datetime | None = None) -> None:
         await async_check_connector(hass, entry, client)

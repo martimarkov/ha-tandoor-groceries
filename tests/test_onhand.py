@@ -375,3 +375,77 @@ async def test_the_on_hand_list_is_kept_and_removed_with_the_entry(
     await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
     assert stored(hass_storage, config_entry) is None
+
+
+# -- the nightly check (answer 29) ------------------------------------------------------------
+
+
+async def night_falls(hass: HomeAssistant, freezer: FrozenDateTimeFactory, when: str) -> None:
+    freezer.move_to(when)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_the_nightly_check_follows_tandoor(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    data = await set_up(hass, config_entry)
+    store = data.onhand
+    await store.async_mark(8, "onion")  # still on hand in Tandoor
+    await store.async_mark(12, "green curry paste")  # cleared in Tandoor itself
+    await store.async_mark(13, "coconut milk")  # deleted from Tandoor since
+    await store.async_mark(14, "green beans")  # Tandoor can't answer for it tonight
+    await store.async_mark(11, "chicken")  # renamed in Tandoor to "chicken breast"
+    since = {food.food_id: food.since for food in store.foods}
+    tandoor.on_hand = {8, 11, 13, 14}
+    tandoor.status["/api/food/13/"] = 404
+    tandoor.status["/api/food/14/"] = 500
+    assert hass.states.get("sensor.tandoor_on_hand").state == "5"
+
+    await night_falls(hass, freezer, "2026-12-09T03:09:59+00:00")  # not yet
+    assert len(store.foods) == 5
+
+    await night_falls(hass, freezer, "2026-12-09T03:10:00+00:00")  # 03:10 in London
+
+    assert [(food.food_id, food.name) for food in store.foods] == [
+        (11, "chicken breast"),
+        (14, "green beans"),
+        (8, "onion"),
+    ]
+    assert {food.food_id: food.since for food in store.foods} == {
+        key: since[key] for key in (8, 11, 14)
+    }
+    state = hass.states.get("sensor.tandoor_on_hand")
+    assert (state.state, state.attributes["foods"]) == (
+        "3",
+        ["chicken breast", "green beans", "onion"],
+    )
+
+    # The next night Tandoor answers for the green beans again, cleared since.
+    tandoor.status.clear()
+    tandoor.on_hand.discard(14)
+    await night_falls(hass, freezer, "2026-12-10T03:10:00+00:00")
+
+    assert [food.name for food in store.foods] == ["chicken breast", "onion"]
+
+
+async def test_the_nightly_check_only_reads(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    data = await set_up(hass, config_entry)
+    await data.onhand.async_mark(8, "onion")
+    tandoor.on_hand = {8}
+    aioclient_mock.mock_calls.clear()
+
+    await night_falls(hass, freezer, "2026-12-09T03:10:00+00:00")
+
+    food_calls = [(method, url.path) for method, url, _, _ in aioclient_mock.mock_calls
+                  if url.path.startswith("/api/food/")]
+    assert food_calls == [("GET", "/api/food/8/")]

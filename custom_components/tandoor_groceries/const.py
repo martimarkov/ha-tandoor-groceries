@@ -57,6 +57,8 @@ LOCATIONS_INTERVAL: Final = timedelta(hours=1)
 TOKEN_INTERVAL: Final = timedelta(days=1)
 # Tandoor's own Home Assistant connector, and the user's "add to on hand when ticked" setting.
 HOURLY_CHECKS_INTERVAL: Final = timedelta(hours=1)
+# The nightly check of the foods Home Assistant marked on hand (answer 29), local time.
+ON_HAND_SYNC_TIME: Final = (3, 10)
 # The gateway's /v1/health, which never contacts a shop.
 GATEWAY_INTERVAL: Final = timedelta(minutes=5)
 

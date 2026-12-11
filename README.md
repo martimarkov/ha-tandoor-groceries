@@ -57,6 +57,8 @@ Tandoor's Pantry already holds, and (later) builds a supermarket basket from it.
 - `sensor.tandoor_token_expires` shows when the API token runs out, with a notice
   in the repairs list from 14 days before; `sensor.tandoor_on_hand` counts the
   foods Home Assistant marked on hand and lists them in its `foods` attribute.
+  Every night at 03:10 it drops the foods whose on hand was cleared in Tandoor
+  itself, or that Tandoor no longer has.
 - Every read also compares Tandoor's entry count, so lines deleted in Tandoor
   (such as a removed meal plan's) go within one read rather than within ten.
 - Notices in Home Assistant's repairs list when Tandoor's own Home Assistant
