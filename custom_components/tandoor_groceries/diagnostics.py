@@ -1,7 +1,8 @@
 """Diagnostics: what the integration last read from Tandoor, without the tokens.
 
 The Tandoor token and the gateway's token are redacted. Shopping entries and the Pantry
-appear as counts, plus the food names on the list and the foods Home Assistant marked on hand.
+appear as counts, plus the food names on the list and the foods Home Assistant marked on hand;
+the gateway as its last health answer.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from homeassistant.const import CONF_API_TOKEN
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_GATEWAY_TOKEN
-from .coordinator import TandoorConfigEntry
+from .coordinator import TandoorConfigEntry, TandoorData
 
 TO_REDACT = {CONF_API_TOKEN, CONF_GATEWAY_TOKEN}
 
@@ -81,4 +82,25 @@ async def async_get_config_entry_diagnostics(
             "scope": token.scope if token else None,
             "expires": _iso(token.expires) if token else None,
         },
+        "gateway": _gateway(data),
+    }
+
+
+def _gateway(data: TandoorData) -> dict[str, Any] | None:
+    """The gateway's last health answer: its version, cap and shops' logins (no tokens)."""
+    if data.gateway is None:
+        return None
+    coordinator = data.gateway.coordinator
+    health = coordinator.data
+    return {
+        "last_update_success": coordinator.last_update_success,
+        "version": health.version if health else None,
+        "revision": health.revision if health else None,
+        "mode_cap": health.mode_cap if health else None,
+        "retailers": {
+            rid: {"enabled": r.enabled, "login": r.login, "last_check": r.last_check}
+            for rid, r in health.retailers.items()
+        }
+        if health
+        else {},
     }

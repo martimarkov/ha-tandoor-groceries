@@ -24,6 +24,11 @@ A 401 or 403 from the shopping list means the token was refused: that raises
 ConfigEntryAuthFailed, and Home Assistant asks for a new token. The Pantry and token reads never
 start reauth themselves: a 403 there can also mean missing rights, and a bad token shows up on
 the shopping list within one poll anyway.
+
+With a gateway set, ``GatewayCoordinator`` reads its ``/v1/health`` every 5 minutes (which never
+contacts a shop): the mode cap, the shops switched on and their last login check. A 401 starts
+the gateway's own reauth (``{"gateway": True}``), which asks for the gateway's token only; any
+failure makes the gateway's entities unavailable and leaves Tandoor's alone.
 """
 
 from __future__ import annotations
@@ -33,8 +38,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_SCAN_INTERVAL
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_SCAN_INTERVAL, Platform
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -44,12 +49,16 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     FULL_READ_EVERY,
+    GATEWAY_INTERVAL,
     LOCATIONS_INTERVAL,
     LOGGER,
     PANTRY_INTERVAL,
+    REAUTH_GATEWAY,
     SHOPPING_LIST_CAP,
     TOKEN_INTERVAL,
 )
+from .gateway.api import GatewayAuthError, GatewayClient, GatewayError
+from .gateway.models import Health
 from .issues import set_list_full, set_token_expiring, set_token_read_only
 from .shopping.items import FoodItem, current_items
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
@@ -81,6 +90,18 @@ class TandoorData:
     """Sends every change to Tandoor, one at a time: from the to-do list and from the actions."""
     onhand: OnHandStore
     """The foods Home Assistant marked on hand."""
+    gateway: GatewayData | None = None
+    """The groceries gateway, when one is set."""
+    platforms: list[Platform] = field(default_factory=list)
+    """The platforms set up, so unloading takes down the same ones after a Reconfigure."""
+
+
+@dataclass
+class GatewayData:
+    """The groceries gateway of a config entry: its client and its health."""
+
+    client: GatewayClient
+    coordinator: GatewayCoordinator
 
 
 type TandoorConfigEntry = ConfigEntry[TandoorData]
@@ -355,3 +376,47 @@ class TokenCoordinator(DataUpdateCoordinator[AccessToken | None]):
         set_token_read_only(self.hass, self.config_entry, not any(t.can_write for t in ours))
         set_token_expiring(self.hass, self.config_entry, token.expires)
         return token
+
+
+# -- the groceries gateway --------------------------------------------------------------------
+
+
+@callback
+def start_gateway_reauth(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
+    """The gateway refused its token: ask for its new one (not Tandoor's)."""
+    entry.async_start_reauth(hass, data={REAUTH_GATEWAY: True})
+
+
+class GatewayCoordinator(DataUpdateCoordinator[Health]):
+    """Reads the gateway's health: its mode cap, its shops and their logins."""
+
+    config_entry: TandoorConfigEntry
+
+    def __init__(
+        self, hass: HomeAssistant, entry: TandoorConfigEntry, client: GatewayClient
+    ) -> None:
+        """Poll every 5 minutes."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name="Groceries gateway",
+            update_interval=GATEWAY_INTERVAL,
+            always_update=False,
+        )
+        self.client = client
+
+    async def _async_update_data(self) -> Health:
+        try:
+            return await self.client.health()
+        except GatewayAuthError as err:
+            start_gateway_reauth(self.hass, self.config_entry)
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="gateway_auth_failed"
+            ) from err
+        except GatewayError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="gateway_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err

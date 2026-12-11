@@ -8,9 +8,11 @@ Setting up a config entry:
    (coordinator.py); the token is read again daily, raising a notice if it can only read or
    runs out within 14 days;
 3. loads the list of foods Home Assistant marked on hand (onhand.py);
-4. sets up the platforms: the to-do list, and the sensors for the token's expiry and the
-   foods marked on hand;
-5. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
+4. with a gateway set, reads its health (coordinator.py ``GatewayCoordinator``); a gateway that
+   doesn't answer leaves its entities unavailable but doesn't hold up setup;
+5. sets up the platforms: the to-do list, and the sensors for the token's expiry and the
+   foods marked on hand; with a gateway, also the "Groceries" device's sensors;
+6. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
 The actions (services.py) are registered once, in ``async_setup``. Removing the config entry
@@ -29,8 +31,16 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, HOURLY_CHECKS_INTERVAL, LOGGER
+from .const import (
+    CONF_GATEWAY_TOKEN,
+    CONF_GATEWAY_URL,
+    DOMAIN,
+    HOURLY_CHECKS_INTERVAL,
+    LOGGER,
+)
 from .coordinator import (
+    GatewayCoordinator,
+    GatewayData,
     PantryCoordinator,
     ShoppingCoordinator,
     TandoorConfigEntry,
@@ -38,6 +48,7 @@ from .coordinator import (
     TokenCoordinator,
     shown_items,
 )
+from .gateway.api import GatewayClient
 from .issues import async_check_add_onhand, async_check_connector
 from .onhand import OnHandStore
 from .services import async_setup_services
@@ -45,6 +56,8 @@ from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .writer import ShoppingWriter
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.TODO]
+# Only with a gateway: none yet besides the sensors, which every entry has.
+GATEWAY_PLATFORMS: list[Platform] = []
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -88,6 +101,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
     onhand = OnHandStore(hass, entry.entry_id)
     await onhand.async_load()
 
+    gateway: GatewayData | None = None
+    platforms = list(PLATFORMS)
+    if entry.data.get(CONF_GATEWAY_TOKEN):
+        gateway_client = GatewayClient(
+            async_get_clientsession(hass),
+            entry.data[CONF_GATEWAY_URL],
+            entry.data[CONF_GATEWAY_TOKEN],
+        )
+        gateway_coordinator = GatewayCoordinator(hass, entry, gateway_client)
+        # Not the first-refresh kind: a gateway that is down mustn't hold up the shopping list.
+        await gateway_coordinator.async_refresh()
+        gateway = GatewayData(client=gateway_client, coordinator=gateway_coordinator)
+        platforms += GATEWAY_PLATFORMS
+
     entry.runtime_data = TandoorData(
         client=client,
         user=user,
@@ -98,8 +125,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         # to-do list is disabled and an action asks for the change.
         writer=ShoppingWriter(hass, entry, lambda: shown_items(entry)),
         onhand=onhand,
+        gateway=gateway,
+        platforms=platforms,
     )
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
 
     # Home Assistant's pollers poll only while something listens. The to-do list listens to the
     # token (for its scope), but not while it is disabled; the daily read raises or clears the
@@ -123,8 +152,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
-    """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    """Unload a config entry: the platforms it was set up with."""
+    await hass.config_entries.async_unload_platforms_or_raise(
+        entry, entry.runtime_data.platforms
+    )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:

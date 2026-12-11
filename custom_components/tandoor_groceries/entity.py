@@ -1,4 +1,8 @@
-"""What every entity of a config entry shares: the device "Tandoor" they belong to."""
+"""The devices a config entry's entities belong to: "Tandoor", and "Groceries" with a gateway.
+
+The basket's entities belong to "Groceries", so their ids start with ``groceries_``
+(``sensor.groceries_basket_total``).
+"""
 
 from __future__ import annotations
 
@@ -18,4 +22,15 @@ def tandoor_device(entry: TandoorConfigEntry) -> DeviceInfo:
         manufacturer="Tandoor",
         entry_type=DeviceEntryType.SERVICE,
         configuration_url=entry.data[CONF_URL],
+    )
+
+
+def groceries_device(entry: TandoorConfigEntry) -> DeviceInfo:
+    """The service device "Groceries": the basket, the supermarket gateway and its shops."""
+    assert entry.unique_id is not None
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"{entry.unique_id}-groceries")},
+        name="Groceries",
+        model="Supermarket gateway",
+        entry_type=DeviceEntryType.SERVICE,
     )

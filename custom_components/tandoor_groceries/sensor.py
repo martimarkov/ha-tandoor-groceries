@@ -1,25 +1,42 @@
-"""Two sensors on the device "Tandoor":
+"""Sensors on the device "Tandoor", and with a gateway on the device "Groceries".
+
+"Tandoor":
 
 - ``sensor.tandoor_token_expires``: when our API token runs out, from the daily token read
   (coordinator.py ``TokenCoordinator``); unknown when Tandoor doesn't list our token, or it
   never runs out. The notice "The Tandoor token runs out" comes 14 days before (issues.py).
 - ``sensor.tandoor_on_hand``: how many foods Home Assistant marked on hand (onhand.py), with
   their names in the attribute ``foods``, so a Markdown card can list them.
+
+"Groceries", from the gateway's health (coordinator.py ``GatewayCoordinator``), unavailable while
+the gateway doesn't answer:
+
+- ``sensor.groceries_mode``: dry, trolley or live, the lower of the options' mode and the
+  gateway's cap (``GATEWAY_MAX_MODE``);
+- ``sensor.groceries_<shop>_login``: ok, expired, missing, error or unknown (never checked), one
+  per real shop the gateway has switched on, from its last login check. A shop switched on
+  later gets its sensor at the next health read.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
-from .coordinator import TandoorConfigEntry, TokenCoordinator
-from .entity import tandoor_device
+from .const import FAKE_RETAILER, MODES
+from .coordinator import GatewayCoordinator, TandoorConfigEntry, TokenCoordinator
+from .entity import groceries_device, tandoor_device
 from .onhand import OnHandStore
+from .options import GroceriesOptions, effective_mode
+
+LOGIN_STATES = ("ok", "expired", "missing", "error", "unknown")
 
 # Nothing here asks Tandoor anything itself.
 PARALLEL_UPDATES = 0
@@ -30,8 +47,34 @@ async def async_setup_entry(
     entry: TandoorConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the token expiry and on-hand sensors."""
+    """Add the token expiry and on-hand sensors, and with a gateway the Groceries ones."""
     async_add_entities([TokenExpiresSensor(entry), OnHandSensor(entry)])
+    gateway = entry.runtime_data.gateway
+    if gateway is None:
+        return
+    coordinator = gateway.coordinator
+    async_add_entities([ModeSensor(entry, coordinator)])
+
+    added: set[str] = set()
+
+    @callback
+    def add_login_sensors() -> None:
+        """One login sensor per real shop switched on, including ones switched on later."""
+        if coordinator.data is None:
+            return
+        new = [
+            retailer
+            for retailer in coordinator.data.retailers.values()
+            if retailer.enabled and retailer.id != FAKE_RETAILER and retailer.id not in added
+        ]
+        if new:
+            added.update(retailer.id for retailer in new)
+            async_add_entities(
+                LoginSensor(entry, coordinator, retailer.id, retailer.label) for retailer in new
+            )
+
+    add_login_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(add_login_sensors))
 
 
 class TokenExpiresSensor(CoordinatorEntity[TokenCoordinator], SensorEntity):
@@ -86,3 +129,83 @@ class OnHandSensor(SensorEntity):
     def extra_state_attributes(self) -> dict[str, list[str]]:
         """The foods' names, alphabetically."""
         return {"foods": [food.name for food in self._store.foods]}
+
+
+# -- the gateway --------------------------------------------------------------------------------
+
+
+class ModeSensor(CoordinatorEntity[GatewayCoordinator], SensorEntity):
+    """The mode a basket would be filled in: the options' mode, lowered by the gateway's cap."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "mode"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, entry: TandoorConfigEntry, coordinator: GatewayCoordinator) -> None:
+        """Follow the gateway's health."""
+        super().__init__(coordinator)
+        self._attr_options = list(MODES)
+        self._chosen = GroceriesOptions.from_options(entry.options).mode
+        self._attr_unique_id = f"{entry.unique_id}-mode"
+        self._attr_device_info = groceries_device(entry)
+
+    @property
+    def native_value(self) -> str:
+        """The lower of the two."""
+        return effective_mode(self._chosen, self.coordinator.data.mode_cap)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The mode chosen in the options, and the gateway's cap."""
+        return {"chosen": self._chosen, "mode_cap": self.coordinator.data.mode_cap}
+
+
+class LoginSensor(CoordinatorEntity[GatewayCoordinator], SensorEntity):
+    """A shop's login at the gateway, from its last login check (health never calls the shop)."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "login"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(
+        self,
+        entry: TandoorConfigEntry,
+        coordinator: GatewayCoordinator,
+        retailer_id: str,
+        label: str,
+    ) -> None:
+        """Follow one shop in the gateway's health."""
+        super().__init__(coordinator)
+        self._attr_options = list(LOGIN_STATES)
+        self._retailer_id = retailer_id
+        key = slugify(retailer_id)
+        self._attr_unique_id = f"{entry.unique_id}-{key}_login"
+        self._attr_translation_placeholders = {"retailer": label}
+        # "Sainsbury's login" would make sensor.groceries_sainsbury_s_login; the shop's id reads
+        # better and matches the gateway's.
+        self.entity_id = f"sensor.groceries_{key}_login"
+        self._attr_device_info = groceries_device(entry)
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while the gateway doesn't answer, or has switched the shop off."""
+        health = self.coordinator.data
+        retailer = health.retailers.get(self._retailer_id) if health is not None else None
+        return super().available and retailer is not None and retailer.enabled
+
+    @property
+    def native_value(self) -> str:
+        """ok, expired, missing or error; unknown before its first check."""
+        login = self.coordinator.data.retailers[self._retailer_id].login
+        return login if login in LOGIN_STATES else "unknown"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """When the login runs out and was last checked, its kind, and any job holding the shop."""
+        retailer = self.coordinator.data.retailers[self._retailer_id]
+        return {
+            "expires_at": retailer.expires_at,
+            "last_check": retailer.last_check,
+            "kind": retailer.kind,
+            "busy": retailer.busy,
+        }

@@ -138,6 +138,46 @@
             "name": "Foods"
           }
         }
+      },
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "dry": "Dry run",
+          "trolley": "Fill trolley",
+          "live": "Book slot"
+        },
+        "state_attributes": {
+          "chosen": {
+            "name": "Chosen in the options"
+          },
+          "mode_cap": {
+            "name": "Gateway's limit"
+          }
+        }
+      },
+      "login": {
+        "name": "{retailer} login",
+        "state": {
+          "ok": "OK",
+          "expired": "Expired",
+          "missing": "Not logged in",
+          "error": "Check failed",
+          "unknown": "Not checked yet"
+        },
+        "state_attributes": {
+          "expires_at": {
+            "name": "Runs out"
+          },
+          "last_check": {
+            "name": "Last checked"
+          },
+          "kind": {
+            "name": "Kind"
+          },
+          "busy": {
+            "name": "Busy with"
+          }
+        }
       }
     }
   },
@@ -192,6 +232,12 @@
     },
     "unknown_unit": {
       "message": "Tandoor has no unit \"{unit}\". Use one of Tandoor's units, or leave the unit out for the count unit."
+    },
+    "gateway_auth_failed": {
+      "message": "The groceries gateway refused Home Assistant's token."
+    },
+    "gateway_failed": {
+      "message": "The groceries gateway didn't answer: {error}"
     }
   },
   "issues": {
