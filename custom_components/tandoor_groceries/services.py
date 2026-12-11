@@ -16,8 +16,11 @@
 
 - ``build_basket`` (C1b, needs a gateway): builds the basket now (basket/runner.py), as the
   "Build basket" button does, optionally for another shop (``retailer``, by the gateway's id)
-  and a delivery slot (``slot_id``), which then become the selects' choices. It answers the
-  total, the counts and the lines when asked for a response. Nothing is filled or booked.
+  and a delivery slot (``slot_id``), which then become the selects' choices. The shop must be
+  one the shop select would offer (gateway/models.py ``listed_retailers``): a switched-on shop
+  that has never been logged in on the gateway, or whose login it hasn't checked yet, is
+  refused. It answers the total, the counts and the lines when asked for a response. Nothing is
+  filled or booked.
 - ``set_pack_choice`` (needs a gateway): a food's own pack choice (``food_id``, or ``food`` by
   name): ``cheapest``, ``least_left_over``, or ``default`` to follow the options again. It holds
   at every shop, from the next build.
@@ -48,6 +51,7 @@ from .basket.matching import PackChoice
 from .basket.runner import basket_counts, basket_lists
 from .const import DOMAIN
 from .coordinator import GatewayData, TandoorConfigEntry
+from .gateway.models import listed_retailers
 
 SERVICE_REFRESH = "refresh"
 SERVICE_HAVE_IT = "have_it"
@@ -225,12 +229,28 @@ def async_setup_services(hass: HomeAssistant) -> None:
         retailer = call.data.get(ATTR_RETAILER)
         health = gateway.coordinator.data
         if retailer is not None and health is not None:
-            shops = [r.id for r in health.retailers.values() if r.enabled]
-            if retailer not in shops:
+            listed = listed_retailers(health)
+            shops = ", ".join(listed)
+            status = health.retailers.get(retailer)
+            if retailer in listed:
+                pass
+            elif status is None or not status.enabled:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="unknown_retailer",
-                    translation_placeholders={"retailer": retailer, "shops": ", ".join(shops)},
+                    translation_placeholders={"retailer": retailer, "shops": shops},
+                )
+            elif status.login == "missing":
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="retailer_never_logged_in",
+                    translation_placeholders={"shop": status.label, "shops": shops},
+                )
+            else:  # None: the gateway hasn't checked its login since it started
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="retailer_login_not_checked",
+                    translation_placeholders={"shop": status.label, "shops": shops},
                 )
         basket = gateway.basket
         proposal = await basket.async_build(retailer=retailer, slot_id=call.data.get(ATTR_SLOT_ID))

@@ -14,9 +14,9 @@ It answers through Home Assistant's AiohttpClientMocker (the ``aioclient_mock`` 
 - prepare, clear and book-slot answer 202 with a job that is already done; dry prepares write
   nothing, trolley ones fill the trolley.
 
-Tests change its state (prices, stock, the trolley), give a query its own error
-(``query_errors``), or make the next call to a route fail once (``fail_next``). Every request
-is kept in ``requests`` as (method, path, query, body).
+Tests change its state (prices, stock, the trolley, each shop's login in ``logins``), give a
+query its own error (``query_errors``), or make the next call to a route fail once
+(``fail_next``). Every request is kept in ``requests`` as (method, path, query, body).
 
 The catalogue is the gateway's fake shop: its original 8 products first and unchanged, then
 the 22 added for the basket engine (the plan's "The fake shop's new products").
@@ -181,6 +181,10 @@ class FakeGateway:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.mode_cap = "trolley"
         self.max_order_gbp = 150
+        # Each shop's login in health: ok, expired, missing, error, or None (not checked yet).
+        self.logins: dict[str, str | None] = {
+            "fake": "ok", "tesco": "missing", "sainsburys": "ok", "ocado": "missing",
+        }
         # Per query: the error that search answers for it ({status, code, kind, message}).
         self.query_errors: dict[str, dict[str, Any]] = {}
         # Per path: (status, body, headers) answered once by the next call, in order.
@@ -292,19 +296,25 @@ class FakeGateway:
     # -- routes ---------------------------------------------------------------------------------
 
     def health(self) -> dict[str, Any]:
-        """A gateway with the fake shop logged in and the real shops never logged in."""
-        real = {"label": "", "enabled": True, "login": "missing", "kind": None,
-                "expires_at": None, "last_check": "2026-12-09T18:00:00.000Z", "busy": None}
+        """Every shop switched on, with its login from ``logins``.
+
+        By default the fake shop and Sainsbury's are logged in, Tesco and Ocado never were.
+        A login not checked yet (None) has no last check either, as at the gateway.
+        """
+        def shop(rid: str, label: str, checked: str) -> dict[str, Any]:
+            login = self.logins[rid]
+            return {"label": label, "enabled": True, "login": login, "kind": None,
+                    "expires_at": None, "last_check": None if login is None else checked,
+                    "busy": None}
+
         return {
             "status": "ok", "version": "0.2.0", "revision": "e50a0dc", "mode_cap": self.mode_cap,
             "max_order_gbp": self.max_order_gbp,
             "retailers": {
-                "fake": {"label": "Fake shop", "enabled": True, "login": "ok", "kind": None,
-                         "expires_at": None, "last_check": "2026-12-09T19:00:00.000Z",
-                         "busy": None},
-                "tesco": real | {"label": "Tesco"},
-                "sainsburys": real | {"label": "Sainsbury's", "login": None, "last_check": None},
-                "ocado": real | {"label": "Ocado"},
+                "fake": shop("fake", "Fake shop", "2026-12-09T19:00:00.000Z"),
+                "tesco": shop("tesco", "Tesco", "2026-12-09T18:00:00.000Z"),
+                "sainsburys": shop("sainsburys", "Sainsbury's", "2026-12-09T18:00:00.000Z"),
+                "ocado": shop("ocado", "Ocado", "2026-12-09T18:00:00.000Z"),
             },
         }
 

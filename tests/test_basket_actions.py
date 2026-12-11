@@ -114,7 +114,7 @@ async def test_build_basket_without_a_response(hass: HomeAssistant) -> None:
 async def test_build_basket_for_a_shop_and_slot(hass: HomeAssistant, gateway: FakeGateway) -> None:
     await hass.services.async_call(
         "select", "select_option",
-        {"entity_id": "select.groceries_retailer", "option": "tesco"}, blocking=True,
+        {"entity_id": "select.groceries_retailer", "option": "sainsburys"}, blocking=True,
     )
 
     response = await build(hass, retailer="fake", slot_id="fake-2026-12-10-08")
@@ -135,9 +135,57 @@ async def test_build_basket_refuses_a_shop_the_gateway_doesnt_have(hass: HomeAss
     assert raised.value.translation_key == "unknown_retailer"
     assert raised.value.translation_placeholders == {
         "retailer": "waitrose",
-        "shops": "fake, tesco, sainsburys, ocado",
+        "shops": "fake, sainsburys",
     }
     assert hass.states.get("sensor.groceries_basket_status").state == "idle"
+
+
+@pytest.mark.parametrize(
+    ("retailer", "login", "key", "shop", "shops"),
+    [
+        ("tesco", "missing", "retailer_never_logged_in", "Tesco", "fake, sainsburys"),
+        ("sainsburys", None, "retailer_login_not_checked", "Sainsbury's", "fake"),
+    ],
+    ids=["never logged in", "not checked yet"],
+)
+async def test_build_basket_refuses_a_shop_without_a_login(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    gateway: FakeGateway,
+    config_entry: MockConfigEntry,
+    retailer: str,
+    login: str | None,
+    key: str,
+    shop: str,
+    shops: str,
+) -> None:
+    gateway.logins[retailer] = login
+    await set_up(hass, gateway_entry(config_entry))
+    gateway.requests.clear()
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await build(hass, retailer=retailer)
+
+    assert raised.value.translation_key == key
+    assert raised.value.translation_placeholders == {"shop": shop, "shops": shops}
+    assert gateway.requests == []  # refused before asking the gateway anything
+    assert hass.states.get("select.groceries_retailer").state == "fake"
+    assert hass.states.get("sensor.groceries_basket_status").state == "idle"
+
+
+async def test_build_basket_takes_a_shop_whose_login_expired(
+    hass: HomeAssistant,
+    tandoor: FakeTandoor,
+    gateway: FakeGateway,
+    config_entry: MockConfigEntry,
+) -> None:
+    gateway.logins["tesco"] = "expired"
+    await set_up(hass, gateway_entry(config_entry))
+
+    response = await build(hass, retailer="tesco")
+
+    assert response["retailer"] == "tesco"
+    assert hass.states.get("select.groceries_retailer").state == "tesco"
 
 
 @pytest.mark.usefixtures("data")

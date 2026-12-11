@@ -38,8 +38,10 @@ the entry to be running.
 
 With a gateway set, the options also hold the basket's mode, shop and pack choice
 (options.py ``GroceriesOptions``). The shops are the ones the gateway's health answer lists as
-switched on; if it doesn't answer, only the saved shop and the fake shop are offered. Without a
-gateway these keys aren't shown, and their saved values are kept.
+switched on that have had a login there, and the fake shop (gateway/models.py
+``listed_retailers``); the saved shop stays offered while it is switched on. If the gateway
+doesn't answer, only the saved shop and the fake shop are offered. Without a gateway these keys
+aren't shown, and their saved values are kept.
 """
 
 from __future__ import annotations
@@ -97,7 +99,7 @@ from .const import (
     REAUTH_GATEWAY,
 )
 from .gateway.api import GatewayAuthError, GatewayClient, GatewayError
-from .gateway.models import Health
+from .gateway.models import Health, listed_retailers
 from .options import GroceriesOptions, PantryOptions
 from .tandoor.api import (
     TandoorAuthError,
@@ -468,7 +470,11 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 async def _retailer_choices(hass: HomeAssistant, entry: ConfigEntry, saved: str) -> dict[str, str]:
-    """The shops the gateway has switched on, id to label; the saved one and fake if it fails."""
+    """The shops to offer, id to label; the saved one and fake if the gateway fails.
+
+    The saved shop stays while the gateway has it switched on, even with no login yet, so that
+    saving the other options doesn't move the basket to another shop.
+    """
     try:
         health = await GatewayClient(
             async_get_clientsession(hass),
@@ -478,7 +484,8 @@ async def _retailer_choices(hass: HomeAssistant, entry: ConfigEntry, saved: str)
     except GatewayError as err:
         LOGGER.debug("The gateway didn't list its shops for the options: %s", err)
         return {saved: saved} | {FAKE_RETAILER: "Fake shop"}
-    choices = {rid: r.label for rid, r in health.retailers.items() if r.enabled}
+    status = health.retailers.get(saved)
+    choices = listed_retailers(health, saved if status is not None and status.enabled else None)
     return choices or {saved: saved} | {FAKE_RETAILER: "Fake shop"}
 
 

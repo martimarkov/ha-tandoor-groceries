@@ -82,6 +82,11 @@ real trolley, books a slot or pays: the basket is built and priced only.
   only Dry run is used so far), the shop the basket is built for (the gateway's
   pretend `fake` shop by default), and how packs are chosen (Cheapest, the
   default, or Least left over).
+- **Which shops are offered:** the shop option, the shop select and
+  `build_basket` offer only the shops the gateway has switched on that have had
+  a login there (expired counts; never logged in, or not checked yet since the
+  gateway started, doesn't), plus the fake shop. The shop already chosen stays
+  in the option and the select.
 - **A "Groceries" device:**
   - `sensor.groceries_basket_total`: the last basket's total in £, with the shop,
     slot, when it was built, the counts (lines, new, to check, left out, not

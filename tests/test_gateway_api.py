@@ -32,7 +32,11 @@ from custom_components.tandoor_groceries.gateway.api import (
     json_money,
     prepare_body,
 )
-from custom_components.tandoor_groceries.gateway.models import PrepareResult, UnitPrice
+from custom_components.tandoor_groceries.gateway.models import (
+    PrepareResult,
+    UnitPrice,
+    listed_retailers,
+)
 
 from .fake_gateway import GATEWAY_TOKEN, GATEWAY_URL, FakeGateway
 
@@ -83,8 +87,53 @@ async def test_health(gateway: FakeGateway, gw: GatewayClient) -> None:
     assert health.revision == "e50a0dc"
     assert health.retailers["fake"].login == "ok"
     assert health.retailers["tesco"].login == "missing"
+    assert health.retailers["sainsburys"].login == "ok"
+
+    gateway.logins["sainsburys"] = None
+    health = await gw.health()
     assert health.retailers["sainsburys"].login is None  # before its first check
     assert health.retailers["sainsburys"].last_check is None
+
+
+@pytest.mark.parametrize(
+    ("logins", "current", "listed"),
+    [
+        ({}, None, {"fake": "Fake shop", "sainsburys": "Sainsbury's"}),
+        ({"tesco": "expired", "ocado": "error"}, None,
+         {"fake": "Fake shop", "tesco": "Tesco", "sainsburys": "Sainsbury's", "ocado": "Ocado"}),
+        ({"sainsburys": None}, None, {"fake": "Fake shop"}),
+        ({"fake": "missing"}, None, {"fake": "Fake shop", "sainsburys": "Sainsbury's"}),
+        ({}, "tesco", {"fake": "Fake shop", "sainsburys": "Sainsbury's", "tesco": "Tesco"}),
+        ({}, "sainsburys", {"fake": "Fake shop", "sainsburys": "Sainsbury's"}),
+        ({}, "waitrose",
+         {"fake": "Fake shop", "sainsburys": "Sainsbury's", "waitrose": "waitrose"}),
+    ],
+    ids=["default", "expired and error", "not checked yet", "fake shop", "chosen kept",
+         "chosen listed once", "chosen unknown"],
+)
+async def test_listed_retailers(
+    gateway: FakeGateway,
+    gw: GatewayClient,
+    logins: dict[str, str | None],
+    current: str | None,
+    listed: dict[str, str],
+) -> None:
+    gateway.logins |= logins
+
+    assert listed_retailers(await gw.health(), current) == listed
+
+
+async def test_listed_retailers_leave_out_switched_off_shops(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    health = gateway.health()
+    health["retailers"]["sainsburys"]["enabled"] = False
+    health["retailers"]["fake"]["enabled"] = False
+    gateway.health = lambda: health  # type: ignore[method-assign]
+
+    assert listed_retailers(await gw.health()) == {}
+    assert listed_retailers(await gw.health(), "sainsburys") == {"sainsburys": "Sainsbury's"}
+    assert listed_retailers(None, "fake") == {"fake": "fake"}
 
 
 async def test_every_request_carries_the_token(

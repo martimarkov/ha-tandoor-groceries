@@ -1,8 +1,10 @@
 """The basket's two selects on the device "Groceries" (only with a gateway).
 
 - ``select.groceries_retailer``: the shop the basket is built for, by the gateway's id (fake,
-  tesco, sainsburys, ocado), from the shops its health lists as switched on. It starts at the
-  options' shop; a change is kept (basket/runner.py) and reads the new shop's slots.
+  tesco, sainsburys, ocado). It offers the shops its health lists as switched on that have had
+  a login there, and the fake shop (gateway/models.py ``listed_retailers``); the chosen shop
+  stays offered even when it isn't. It starts at the options' shop; a change is kept
+  (basket/runner.py) and reads the new shop's slots.
 - ``select.groceries_delivery_slot``: "No slot" (``no_slot``) or one of the shop's available
   slots, labelled like "Fri 12 Dec 18:00–19:00, £3.50". The slots are read again when the shop
   changes and before each build; a failed read leaves only "No slot", with the reason in the
@@ -23,6 +25,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .basket.runner import BasketRunner
 from .coordinator import GatewayCoordinator, TandoorConfigEntry
 from .entity import groceries_device
+from .gateway.models import listed_retailers
 
 NO_SLOT = "no_slot"
 
@@ -82,12 +85,8 @@ class RetailerSelect(_BasketSelect):
 
     @property
     def options(self) -> list[str]:
-        """The shops the gateway has switched on, and the chosen one."""
-        health = self.coordinator.data
-        shops = [r.id for r in health.retailers.values() if r.enabled] if health else []
-        if self._basket.retailer not in shops:
-            shops.append(self._basket.retailer)
-        return shops
+        """The logged-in shops the gateway has switched on, the fake shop, and the chosen one."""
+        return list(listed_retailers(self.coordinator.data, self._basket.retailer))
 
     @property
     def current_option(self) -> str:

@@ -111,7 +111,8 @@ async def test_before_the_first_build(hass: HomeAssistant) -> None:
     assert hass.states.get(STATUS).attributes["options"] == ["idle", "building", "review", "failed"]
     retailer = hass.states.get(RETAILER)
     assert retailer.state == "fake"  # the options' default
-    assert retailer.attributes["options"] == ["fake", "tesco", "sainsburys", "ocado"]
+    # Tesco and Ocado were never logged in on the gateway.
+    assert retailer.attributes["options"] == ["fake", "sainsburys"]
     # The slots are read when the shop changes and before a build, not at start.
     assert hass.states.get(SLOT).state == "no_slot"
     assert hass.states.get(SLOT).attributes["options"] == ["no_slot"]
@@ -441,15 +442,62 @@ async def test_changing_the_shop_reads_its_slots(hass: HomeAssistant, gateway: F
     await select(hass, SLOT, THURSDAY)
     gateway.requests.clear()
 
-    await select(hass, RETAILER, "tesco")
+    await select(hass, RETAILER, "sainsburys")
 
-    assert hass.states.get(RETAILER).state == "tesco"
+    assert hass.states.get(RETAILER).state == "sainsburys"
     assert hass.states.get(SLOT).state == "no_slot"  # a slot belongs to its shop
     assert [(path, query) for _, path, query, _ in gateway.requests] == [
-        ("/v1/slots", {"provider": "tesco"})
+        ("/v1/slots", {"provider": "sainsburys"})
     ]
     # The last basket stays what it was until the next build.
     assert hass.states.get(TOTAL).attributes["retailer"] == "fake"
+
+
+@pytest.mark.parametrize(
+    ("logins", "offered"),
+    [
+        ({}, ["fake", "sainsburys"]),
+        ({"tesco": "expired", "ocado": "error"}, ["fake", "tesco", "sainsburys", "ocado"]),
+        ({"sainsburys": None}, ["fake"]),  # not checked yet, as just after a gateway restart
+        ({"fake": "expired", "sainsburys": "missing"}, ["fake"]),  # the fake shop always
+    ],
+    ids=["default", "expired and error count", "not checked yet", "fake shop"],
+)
+@pytest.mark.usefixtures("data")
+async def test_the_shop_select_offers_only_shops_that_had_a_login(
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+    freezer: FrozenDateTimeFactory,
+    logins: dict[str, str | None],
+    offered: list[str],
+) -> None:
+    gateway.logins |= logins
+    await five_minutes_pass(hass, freezer)
+
+    assert hass.states.get(RETAILER).attributes["options"] == offered
+
+
+@pytest.mark.usefixtures("data")
+async def test_a_shop_never_logged_in_cant_be_chosen(hass: HomeAssistant) -> None:
+    with pytest.raises(ServiceValidationError):
+        await select(hass, RETAILER, "tesco")
+
+    assert hass.states.get(RETAILER).state == "fake"
+
+
+@pytest.mark.usefixtures("data")
+async def test_the_chosen_shop_stays_offered_without_a_login(
+    hass: HomeAssistant, gateway: FakeGateway, freezer: FrozenDateTimeFactory
+) -> None:
+    await select(hass, RETAILER, "sainsburys")
+
+    # The gateway restarts and hasn't checked Sainsbury's yet; Tesco is logged in by then.
+    gateway.logins |= {"sainsburys": None, "tesco": "ok"}
+    await five_minutes_pass(hass, freezer)
+
+    retailer = hass.states.get(RETAILER)
+    assert retailer.state == "sainsburys"
+    assert retailer.attributes["options"] == ["fake", "tesco", "sainsburys"]
 
 
 @pytest.mark.usefixtures("data")
@@ -492,21 +540,23 @@ async def test_the_basket_and_choices_survive_a_reload(
 
 @pytest.mark.usefixtures("data")
 async def test_a_shop_chosen_on_the_select_is_kept(hass: HomeAssistant) -> None:
-    await select(hass, RETAILER, "ocado")
+    await select(hass, RETAILER, "sainsburys")
 
     await reload(hass)
 
-    assert hass.states.get(RETAILER).state == "ocado"
+    assert hass.states.get(RETAILER).state == "sainsburys"
 
 
 @pytest.mark.usefixtures("data")
 async def test_a_new_shop_in_the_options_wins_over_the_select(hass: HomeAssistant) -> None:
-    await select(hass, RETAILER, "ocado")
+    await select(hass, RETAILER, "sainsburys")
 
     hass.config_entries.async_update_entry(the_entry(hass), options={"retailer": "tesco"})
     await reload(hass)
 
+    # Tesco was never logged in, but as the chosen shop it stays offered.
     assert hass.states.get(RETAILER).state == "tesco"
+    assert hass.states.get(RETAILER).attributes["options"] == ["fake", "sainsburys", "tesco"]
 
 
 @pytest.mark.usefixtures("data")

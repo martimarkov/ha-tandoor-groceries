@@ -53,7 +53,7 @@ from custom_components.tandoor_groceries.gateway.api import (
     PrepareLine,
     prepare_body,
 )
-from custom_components.tandoor_groceries.gateway.models import PrepareResult
+from custom_components.tandoor_groceries.gateway.models import PrepareResult, listed_retailers
 from custom_components.tandoor_groceries.shopping.merge import ShoppingLine
 from custom_components.tandoor_groceries.tandoor.models import Food
 
@@ -223,6 +223,8 @@ async def test_reads_a_dry_prepare_and_every_refusal(
         status = health.retailers[retailer]
         assert (status.enabled, status.login, status.kind) == (True, "missing", None), retailer
         assert status.last_check is not None
+    # So Home Assistant offers only the fake shop.
+    assert list(listed_retailers(health)) == [FAKE]
 
     # Search, in query order, with exact money; an unknown food has no candidates and no error.
     mince, milk, unicorn = await client.search_batch(FAKE, ["mince", "milk", "unicorn"])
@@ -269,6 +271,7 @@ async def test_reads_a_dry_prepare_and_every_refusal(
     with pytest.raises(GatewayUpstreamError) as upstream:
         await client.basket(FAKE)
     assert upstream.value.kind == "auth"
+    assert list(listed_retailers(await client.health())) == [FAKE]  # whatever its login
     await client.fake_state(login="ok")
 
     # Things the fake shop can't do, retailers it doesn't know.

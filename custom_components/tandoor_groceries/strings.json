@@ -109,7 +109,7 @@
           "default_location": "Where \"Book into the Pantry\" puts things when it is given no place.",
           "counted_locations": "Only what is in these places is taken off the shopping list. Choose none to count every place of your household.",
           "mode": "Dry run builds and prices the basket but writes nothing at the supermarket. Fill trolley also puts it in the real trolley; Book slot books the delivery too. The gateway's own limit can lower this.",
-          "retailer": "The shop a basket is built for, until another is chosen on the Groceries device. The fake shop is the gateway's pretend shop.",
+          "retailer": "The shop a basket is built for, until another is chosen on the Groceries device. Only shops that have been logged in on the gateway are offered, plus the fake shop (the gateway's pretend shop).",
           "pack_choice": "Cheapest takes the cheapest packs that cover what's needed; when two cost within 10p of each other, the one leaving less over wins. Least left over takes the packs that leave least over. A food can have its own choice."
         }
       }
@@ -341,6 +341,12 @@
     },
     "unknown_retailer": {
       "message": "The gateway has no shop \"{retailer}\" switched on. Use one of: {shops}."
+    },
+    "retailer_never_logged_in": {
+      "message": "{shop} has never been logged in on the gateway. Use one of: {shops}."
+    },
+    "retailer_login_not_checked": {
+      "message": "The gateway hasn't checked the {shop} login yet. Try again in a minute, or use one of: {shops}."
     }
   },
   "issues": {
@@ -464,7 +470,7 @@
         },
         "retailer": {
           "name": "Shop",
-          "description": "The gateway's id of the shop, such as sainsburys or fake. Leave it out for the shop chosen on the Groceries device; given, it becomes the chosen shop."
+          "description": "The gateway's id of the shop, such as sainsburys or fake: one the Groceries device offers. Leave it out for the shop chosen on the Groceries device; given, it becomes the chosen shop."
         },
         "slot_id": {
           "name": "Delivery slot",

@@ -13,6 +13,8 @@ code there is the reference; where its README differs, the code wins.
 A missing required field raises KeyError, TypeError or ValueError; the client turns that into a
 ``GatewayError``.
 
+``listed_retailers`` decides from a health answer which shops Home Assistant offers.
+
 Pure: no Home Assistant imports and no I/O.
 """
 
@@ -22,6 +24,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
+
+from ..const import FAKE_RETAILER
 
 
 def money(value: Any) -> Decimal | None:
@@ -237,6 +241,26 @@ class Health:
                 if isinstance(value, Mapping)
             },
         )
+
+
+def listed_retailers(health: Health | None, current: str | None = None) -> dict[str, str]:
+    """The shops to offer, id to label, in the gateway's order.
+
+    - A real shop the gateway has switched on, once it has had a login: its last check says
+      ok, expired or error. Not ``missing`` (never logged in) or None (not checked yet).
+    - The fake shop whenever the gateway has it switched on, whatever its login.
+    - ``current``, the chosen shop, last if it would otherwise vanish, labelled by the gateway
+      or by its id when the gateway doesn't list it.
+    """
+    listed = {
+        rid: status.label
+        for rid, status in (health.retailers.items() if health is not None else ())
+        if status.enabled and (rid == FAKE_RETAILER or status.login not in (None, "missing"))
+    }
+    if current and current not in listed:
+        status = health.retailers.get(current) if health is not None else None
+        listed[current] = status.label if status is not None else current
+    return listed
 
 
 # -- slots, trolley, orders ---------------------------------------------------------------------

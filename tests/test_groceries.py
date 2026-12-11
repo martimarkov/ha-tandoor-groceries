@@ -97,6 +97,7 @@ async def test_without_a_gateway_there_is_no_groceries_device(
 async def test_the_groceries_device_and_its_sensors(
     hass: HomeAssistant, gateway: FakeGateway, config_entry: MockConfigEntry
 ) -> None:
+    gateway.logins["sainsburys"] = None
     entry = gateway_entry(config_entry)
     data = await set_up(hass, entry)
 
@@ -162,7 +163,9 @@ async def test_a_login_change_shows_at_the_next_health_read(
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
+    gateway.logins["sainsburys"] = None
     await set_up(hass, gateway_entry(config_entry))
+    assert hass.states.get(SAINSBURYS).state == "unknown"
     health = gateway.health()
     health["retailers"]["sainsburys"] |= {
         "login": "ok",

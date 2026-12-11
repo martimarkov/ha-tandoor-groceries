@@ -381,12 +381,11 @@ async def test_options_with_a_gateway_offer_the_basket(
     }
     assert field(result, "mode")[1].config["options"] == ["dry", "trolley", "live"]
     assert field(result, "mode")[1].config["translation_key"] == "mode"
-    # The shops the gateway has switched on, by id, with its labels.
+    # The shops the gateway has switched on that had a login, by id, with its labels: Tesco
+    # and Ocado were never logged in.
     assert field(result, "retailer")[1].config["options"] == [
         {"value": "fake", "label": "Fake shop"},
-        {"value": "tesco", "label": "Tesco"},
         {"value": "sainsburys", "label": "Sainsbury's"},
-        {"value": "ocado", "label": "Ocado"},
     ]
     assert field(result, "pack_choice")[1].config["options"] == ["cheapest", "least_left_over"]
 
@@ -459,7 +458,7 @@ async def test_options_a_shop_switched_off_since_isnt_offered(
 ) -> None:
     gateway = FakeGateway()
     health = gateway.health()
-    health["retailers"]["ocado"] |= {"enabled": False, "reason": "Switched off"}
+    health["retailers"]["ocado"] |= {"enabled": False, "login": "ok", "reason": "Switched off"}
     aioclient_mock.get(f"{GATEWAY_URL}/v1/health", json=health)
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -471,5 +470,52 @@ async def test_options_a_shop_switched_off_since_isnt_offered(
     result = await open_options(hass, entry)
 
     values = [o["value"] for o in field(result, "retailer")[1].config["options"]]
-    assert values == ["fake", "tesco", "sainsburys"]
+    assert values == ["fake", "sainsburys"]
     assert result["data_schema"]({})["retailer"] == "fake"
+
+
+@pytest.mark.parametrize(
+    ("logins", "offered"),
+    [
+        ({"tesco": "expired", "sainsburys": None}, ["fake", "tesco"]),
+        ({"ocado": "error", "sainsburys": "missing"}, ["fake", "ocado"]),
+        ({"fake": "expired", "sainsburys": None}, ["fake"]),
+    ],
+    ids=["expired counts, not checked doesn't", "error counts, missing doesn't", "fake shop"],
+)
+@pytest.mark.usefixtures("tandoor")
+async def test_options_offer_only_shops_that_had_a_login(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    gateway: FakeGateway,
+    logins: dict[str, str | None],
+    offered: list[str],
+) -> None:
+    gateway.logins |= logins
+    result = await open_options(hass, with_gateway(config_entry))
+
+    values = [o["value"] for o in field(result, "retailer")[1].config["options"]]
+    assert values == offered
+    assert result["data_schema"]({})["retailer"] == "fake"
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_keep_a_saved_shop_never_logged_in(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=config_entry.title,
+        unique_id=config_entry.unique_id,
+        data=with_gateway(config_entry).data,
+        options={"retailer": "ocado"},
+    )
+    result = await open_options(hass, entry)
+
+    # Saving the other options doesn't move the basket to another shop.
+    assert field(result, "retailer")[1].config["options"] == [
+        {"value": "fake", "label": "Fake shop"},
+        {"value": "sainsburys", "label": "Sainsbury's"},
+        {"value": "ocado", "label": "Ocado"},
+    ]
+    assert result["data_schema"]({})["retailer"] == "ocado"
