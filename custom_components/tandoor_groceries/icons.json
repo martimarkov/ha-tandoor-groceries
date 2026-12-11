@@ -61,6 +61,12 @@
     },
     "book_in": {
       "service": "mdi:package-variant-closed-plus"
+    },
+    "build_basket": {
+      "service": "mdi:basket-plus-outline"
+    },
+    "set_pack_choice": {
+      "service": "mdi:package-variant"
     }
   }
 }

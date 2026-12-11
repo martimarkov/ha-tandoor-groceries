@@ -306,6 +306,10 @@ class ShoppingWriter:
             translation_placeholders={"unit": name},
         )
 
+    async def async_food(self, food_id: int | None, name: str | None = None) -> Food:
+        """The food with this id, or this name or plural, as Tandoor has it; refused if none."""
+        return await self._food(food_id, name)
+
     async def _food(self, food_id: int | None, name: str | None = None) -> Food:
         """The food with this id, or this name or plural; "not found" is shown to the user."""
         try:

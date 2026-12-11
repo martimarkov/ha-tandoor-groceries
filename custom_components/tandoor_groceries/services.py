@@ -14,9 +14,17 @@
   and ``note``. With a note, nothing is created if the food already has an entry with that
   note. It answers ``{"created": bool, "entry_id": int}`` when asked for a response.
 
-All but ``refresh`` act on one config entry: the one named, or the only one there is. They run
-through the writer (writer.py), one change at a time, under the same rules as edits from the
-to-do list.
+- ``build_basket`` (C1b, needs a gateway): builds the basket now (basket/runner.py), as the
+  "Build basket" button does, optionally for another shop (``retailer``, by the gateway's id)
+  and a delivery slot (``slot_id``), which then become the selects' choices. It answers the
+  total, the counts and the lines when asked for a response. Nothing is filled or booked.
+- ``set_pack_choice`` (needs a gateway): a food's own pack choice (``food_id``, or ``food`` by
+  name): ``cheapest``, ``least_left_over``, or ``default`` to follow the options again. It holds
+  at every shop, from the next build.
+
+All but ``refresh`` act on one config entry: the one named, or the only one there is. The
+Tandoor ones run through the writer (writer.py), one change at a time, under the same rules as
+edits from the to-do list.
 """
 
 from __future__ import annotations
@@ -36,13 +44,17 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.selector import ConfigEntrySelector
 
+from .basket.matching import PackChoice
+from .basket.runner import basket_counts, basket_lists
 from .const import DOMAIN
-from .coordinator import TandoorConfigEntry
+from .coordinator import GatewayData, TandoorConfigEntry
 
 SERVICE_REFRESH = "refresh"
 SERVICE_HAVE_IT = "have_it"
 SERVICE_SET_ON_HAND = "set_on_hand"
 SERVICE_BOOK_IN = "book_in"
+SERVICE_BUILD_BASKET = "build_basket"
+SERVICE_SET_PACK_CHOICE = "set_pack_choice"
 
 ATTR_ITEM_ID = "item_id"
 ATTR_FOOD_ID = "food_id"
@@ -53,6 +65,10 @@ ATTR_UNIT = "unit"
 ATTR_LOCATION = "location"
 ATTR_EXPIRES = "expires"
 ATTR_NOTE = "note"
+ATTR_RETAILER = "retailer"
+ATTR_SLOT_ID = "slot_id"
+ATTR_CHOICE = "choice"
+DEFAULT_CHOICE = "default"
 
 # Tandoor keeps at most 256 characters of a Pantry entry's note.
 NOTE_LENGTH = 256
@@ -108,9 +124,44 @@ BOOK_IN_SCHEMA = probatio.All(
 )
 
 
+BUILD_BASKET_SCHEMA = probatio.Schema(
+    {
+        **_ENTRY,
+        probatio.Optional(ATTR_RETAILER): _NAME,
+        probatio.Optional(ATTR_SLOT_ID): _NAME,
+    }
+)
+
+SET_PACK_CHOICE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            **_ENTRY,
+            probatio.Optional(ATTR_FOOD_ID): _FOOD_ID,
+            probatio.Optional(ATTR_FOOD): _NAME,
+            probatio.Required(ATTR_CHOICE): probatio.In(
+                [*(choice.value for choice in PackChoice), DEFAULT_CHOICE]
+            ),
+        }
+    ),
+    probatio.ExactlyOne(ATTR_FOOD_ID, ATTR_FOOD),
+)
+
+
 def _one_entry(hass: HomeAssistant, call: ServiceCall) -> TandoorConfigEntry:
     """The config entry named in the call, or the only loaded one."""
     return service.async_get_config_entry(hass, DOMAIN, call.data.get(ATTR_CONFIG_ENTRY_ID))
+
+
+def _gateway(entry: TandoorConfigEntry) -> GatewayData:
+    """The entry's gateway; refused when none is set."""
+    gateway = entry.runtime_data.gateway
+    if gateway is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_gateway",
+            translation_placeholders={"entry": entry.title},
+        )
+    return gateway
 
 
 @callback
@@ -169,6 +220,41 @@ def async_setup_services(hass: HomeAssistant) -> None:
         )
         return {"created": booking.created, "entry_id": booking.entry_id}
 
+    async def build_basket(call: ServiceCall) -> ServiceResponse:
+        gateway = _gateway(_one_entry(hass, call))
+        retailer = call.data.get(ATTR_RETAILER)
+        health = gateway.coordinator.data
+        if retailer is not None and health is not None:
+            shops = [r.id for r in health.retailers.values() if r.enabled]
+            if retailer not in shops:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="unknown_retailer",
+                    translation_placeholders={"retailer": retailer, "shops": ", ".join(shops)},
+                )
+        basket = gateway.basket
+        proposal = await basket.async_build(retailer=retailer, slot_id=call.data.get(ATTR_SLOT_ID))
+        return {
+            "retailer": proposal.retailer,
+            "slot_id": proposal.slot_id,
+            "slot": basket.slot_label,
+            "total": float(proposal.total),
+            "short_fingerprint": proposal.short_fingerprint,
+            **basket_counts(proposal),
+            **basket_lists(proposal),
+        }
+
+    async def set_pack_choice(call: ServiceCall) -> None:
+        entry = _one_entry(hass, call)
+        gateway = _gateway(entry)
+        food = await entry.runtime_data.writer.async_food(
+            call.data.get(ATTR_FOOD_ID), call.data.get(ATTR_FOOD)
+        )
+        choice = call.data[ATTR_CHOICE]
+        await gateway.memory.async_set_pack_choice(
+            food.id, None if choice == DEFAULT_CHOICE else PackChoice(choice)
+        )
+
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_HAVE_IT, have_it, schema=HAVE_IT_SCHEMA)
     hass.services.async_register(
@@ -180,4 +266,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
         book_in,
         schema=BOOK_IN_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_BUILD_BASKET,
+        build_basket,
+        schema=BUILD_BASKET_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_PACK_CHOICE, set_pack_choice, schema=SET_PACK_CHOICE_SCHEMA
     )

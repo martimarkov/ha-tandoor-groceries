@@ -50,7 +50,7 @@ from ..gateway.api import (
 from ..gateway.models import Slot
 from ..shopping.merge import ShoppingLine
 from .builder import Proposal, async_build_proposal
-from .matching import PackChoice
+from .matching import Flag, PackChoice
 from .memory import Remembered
 
 STORAGE_VERSION = 1
@@ -117,6 +117,44 @@ def plain_error(err: GatewayError, shop: str) -> str:
     if isinstance(err, GatewayRequestError):
         return f"The gateway refused the request: {err}"
     return f"The gateway failed: {err}"
+
+
+# -- the basket, compact ------------------------------------------------------------------------
+
+
+def basket_lists(proposal: Proposal) -> dict[str, list[dict[str, Any]]]:
+    """The basket's lines, left-out lines and unmatched lines, compact, for a Markdown card."""
+    return {
+        "lines": [
+            {
+                "food": ", ".join(line.food_names),
+                "product": line.product.name,
+                "qty": line.qty,
+                "line_total": float(line.line_total),
+                "flags": sorted(line.flags),
+                "source": line.source,
+            }
+            for line in proposal.lines
+        ],
+        "left_out": [
+            {"food": item.line.food.name, "reason": item.reason} for item in proposal.left_out
+        ],
+        "unmatched": [
+            {"food": item.line.food.name, "reason": item.reason, "message": item.message}
+            for item in proposal.unmatched
+        ],
+    }
+
+
+def basket_counts(proposal: Proposal) -> dict[str, int]:
+    """How many lines; how many new (chosen by search), flagged otherwise, left out, unmatched."""
+    return {
+        "line_count": len(proposal.lines),
+        "new_count": sum(Flag.NEW in line.flags for line in proposal.lines),
+        "flagged_count": sum(bool(line.flags - {Flag.NEW}) for line in proposal.lines),
+        "left_out_count": len(proposal.left_out),
+        "unmatched_count": len(proposal.unmatched),
+    }
 
 
 # -- slots ------------------------------------------------------------------------------------

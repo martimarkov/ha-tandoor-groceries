@@ -97,3 +97,50 @@ book_in:
       example: ha-delivery sainsburys 1234567 food 12
       selector:
         text:
+build_basket:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    retailer:
+      required: false
+      example: sainsburys
+      selector:
+        text:
+    slot_id:
+      required: false
+      example: fake-2026-12-10-08
+      selector:
+        text:
+set_pack_choice:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: false
+      example: 12
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    food:
+      required: false
+      example: milk
+      selector:
+        text:
+    choice:
+      required: true
+      default: default
+      selector:
+        select:
+          options:
+            - cheapest
+            - least_left_over
+            - default
+          translation_key: pack_choice_override

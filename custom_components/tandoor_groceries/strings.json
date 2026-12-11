@@ -335,6 +335,12 @@
     },
     "slot_not_available": {
       "message": "{shop} doesn't offer the delivery slot \"{slot}\" now. Choose one of the slots the delivery slot select lists."
+    },
+    "no_gateway": {
+      "message": "{entry} has no supermarket gateway. Add one with Reconfigure → Supermarket gateway."
+    },
+    "unknown_retailer": {
+      "message": "The gateway has no shop \"{retailer}\" switched on. Use one of: {shops}."
     }
   },
   "issues": {
@@ -447,6 +453,46 @@
           "description": "Up to 256 characters. Deliveries use ha-delivery, the shop, the order number, then food and the food's id, such as \"ha-delivery sainsburys 1234567 food 12\"."
         }
       }
+    },
+    "build_basket": {
+      "name": "Build basket",
+      "description": "Builds the basket now from the shopping list and prices it at the shop, as the Build basket button does. Nothing is put in the trolley or booked. Answers the total, the counts and the lines.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "retailer": {
+          "name": "Shop",
+          "description": "The gateway's id of the shop, such as sainsburys or fake. Leave it out for the shop chosen on the Groceries device; given, it becomes the chosen shop."
+        },
+        "slot_id": {
+          "name": "Delivery slot",
+          "description": "The shop's id of an available delivery slot. Leave it out for the slot chosen on the Groceries device; given, it becomes the chosen slot."
+        }
+      }
+    },
+    "set_pack_choice": {
+      "name": "Set a food's pack choice",
+      "description": "How the basket chooses packs for one food, at every shop, from the next build: the cheapest packs that cover the need, the packs that leave least over, or as the options say.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food. Give this or the food's name."
+        },
+        "food": {
+          "name": "Food name",
+          "description": "The food's name in Tandoor, or its plural. Give this or the food's id."
+        },
+        "choice": {
+          "name": "Packs",
+          "description": "Cheapest, least left over, or default to follow the options again."
+        }
+      }
     }
   },
   "selector": {
@@ -461,6 +507,13 @@
       "options": {
         "cheapest": "Cheapest",
         "least_left_over": "Least left over"
+      }
+    },
+    "pack_choice_override": {
+      "options": {
+        "cheapest": "Cheapest",
+        "least_left_over": "Least left over",
+        "default": "As the options say"
       }
     }
   }

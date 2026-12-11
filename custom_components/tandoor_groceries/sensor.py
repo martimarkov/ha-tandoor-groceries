@@ -42,9 +42,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
-from .basket.builder import Proposal
-from .basket.matching import Flag
-from .basket.runner import BasketRunner, Status
+from .basket.runner import BasketRunner, Status, basket_counts, basket_lists
 from .const import FAKE_RETAILER, MODES
 from .coordinator import GatewayCoordinator, TandoorConfigEntry, TokenCoordinator
 from .entity import groceries_device, tandoor_device
@@ -153,41 +151,6 @@ class OnHandSensor(SensorEntity):
 
 
 # -- the basket ---------------------------------------------------------------------------------
-
-
-def basket_lists(proposal: Proposal) -> dict[str, list[dict[str, Any]]]:
-    """The basket's lines, left-out lines and unmatched lines, compact, for a Markdown card."""
-    return {
-        "lines": [
-            {
-                "food": ", ".join(line.food_names),
-                "product": line.product.name,
-                "qty": line.qty,
-                "line_total": float(line.line_total),
-                "flags": sorted(line.flags),
-                "source": line.source,
-            }
-            for line in proposal.lines
-        ],
-        "left_out": [
-            {"food": item.line.food.name, "reason": item.reason} for item in proposal.left_out
-        ],
-        "unmatched": [
-            {"food": item.line.food.name, "reason": item.reason, "message": item.message}
-            for item in proposal.unmatched
-        ],
-    }
-
-
-def basket_counts(proposal: Proposal) -> dict[str, int]:
-    """How many lines; how many new (chosen by search), flagged otherwise, left out, unmatched."""
-    return {
-        "line_count": len(proposal.lines),
-        "new_count": sum(Flag.NEW in line.flags for line in proposal.lines),
-        "flagged_count": sum(bool(line.flags - {Flag.NEW}) for line in proposal.lines),
-        "left_out_count": len(proposal.left_out),
-        "unmatched_count": len(proposal.unmatched),
-    }
 
 
 class _BasketSensor(SensorEntity):
