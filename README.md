@@ -106,6 +106,29 @@ real trolley, books a slot or pays: the basket is built and priced only.
   `tandoor_groceries.set_pack_choice` gives one food its own pack choice
   (`cheapest`, `least_left_over`, or `default` for the option's), at every shop.
 
+A Markdown card for the last basket:
+
+```yaml
+type: markdown
+title: Basket
+content: |
+  {% set b = 'sensor.groceries_basket_total' %}
+  {% if state_attr(b, 'lines') is none %}No basket yet.{% else %}
+  ## £{{ states(b) }} at {{ state_attr(b, 'retailer') }}
+  {{ state_attr(b, 'slot') or 'No delivery slot chosen' }} · {{ state_attr(b, 'new_count') }} new,
+  {{ state_attr(b, 'flagged_count') }} to check
+  {% for l in state_attr(b, 'lines') %}
+  - {{ l.food }}: {{ l.qty }} × {{ l.product }}, £{{ '%.2f' | format(l.line_total) }}
+  {%- if 'new' in l.flags %} · new{% endif %}
+  {% endfor %}
+  {% for l in state_attr(b, 'left_out') %}{{ '**Left out:** ' if loop.first }}{{ l.food }}
+  ({{ l.reason | replace('_', ' ') }}){{ ', ' if not loop.last }}{% endfor %}
+
+  {% for l in state_attr(b, 'unmatched') %}{{ '**Not found:** ' if loop.first }}{{ l.food }}
+  {{- ', ' if not loop.last }}{% endfor %}
+  {% endif %}
+```
+
 ## Setting it up
 
 1. In Tandoor, under Settings → Shopping, turn off "add to on hand when ticked".
@@ -189,8 +212,10 @@ The gateway and the basket, against a gateway on this Mac only (its token is
 read from a file and never printed):
 
 ```shell
-uv run python scripts/dev_ha.py add-tandoor --gateway http://127.0.0.1:7881 --gateway-token-file TOKEN_FILE
-uv run python scripts/dev_ha.py gateway http://127.0.0.1:7881 --gateway-token-file TOKEN_FILE  # Reconfigure
+uv run python scripts/dev_ha.py add-tandoor --gateway http://127.0.0.1:7881 \
+    --gateway-token-file TOKEN_FILE                           # setup, with the gateway step
+uv run python scripts/dev_ha.py gateway http://127.0.0.1:7881 \
+    --gateway-token-file TOKEN_FILE                           # Reconfigure → gateway
 uv run python scripts/dev_ha.py gateway off                   # stop using the gateway
 uv run python scripts/dev_ha.py build                         # tandoor_groceries.build_basket
 uv run python scripts/dev_ha.py build fake --slot fake-2026-12-12-18
