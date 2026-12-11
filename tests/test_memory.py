@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.tandoor_groceries.basket.matching import PackChoice
 from custom_components.tandoor_groceries.basket.memory import (
     STORAGE_VERSION,
     ProductMemory,
@@ -59,13 +60,14 @@ async def test_remember_get_and_forget(
                     "hint": "loose brown onions",
                 }
             }
-        }
+        },
+        "foods": {},
     }
 
     assert await memory.forget("fake", 8)
     assert not await memory.forget("fake", 8)
     assert memory.get("fake", 8) is None
-    assert hass_storage[KEY]["data"] == {"retailers": {}}
+    assert hass_storage[KEY]["data"] == {"retailers": {}, "foods": {}}
 
 
 async def test_it_survives_a_restart(hass: HomeAssistant, hass_storage: dict[str, Any]) -> None:
@@ -146,3 +148,79 @@ async def test_it_must_be_loaded_first(hass: HomeAssistant) -> None:
 
 def test_storage_key() -> None:
     assert storage_key("abc") == "tandoor_groceries.abc.products"
+
+
+# -- a food's own pack choice ---------------------------------------------------------------
+
+
+async def test_a_foods_pack_choice_round_trip(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    memory = await loaded(hass)
+    onion = RememberedProduct.from_product(PRODUCTS["fake-onion-loose"])
+    await memory.remember("fake", 8, onion)
+
+    assert memory.pack_choice(80) is None
+    await memory.async_set_pack_choice(80, PackChoice.LEAST_LEFT_OVER)
+    await memory.async_set_pack_choice(40, "cheapest")
+
+    assert memory.pack_choice(80) == PackChoice.LEAST_LEFT_OVER
+    assert memory.pack_choice(40) == PackChoice.CHEAPEST
+    assert memory.pack_choices() == {80: PackChoice.LEAST_LEFT_OVER, 40: PackChoice.CHEAPEST}
+    # Independent of any remembered product, and of the retailer.
+    assert memory.get("fake", 80) is None
+    assert hass_storage[KEY]["data"]["foods"] == {
+        "40": {"pack_choice": "cheapest"},
+        "80": {"pack_choice": "least_left_over"},
+    }
+
+    again = await loaded(hass)
+    assert again.pack_choice(80) == PackChoice.LEAST_LEFT_OVER
+    assert again.get("fake", 8) == onion
+
+    # None clears the override; clearing one that isn't there changes nothing.
+    await again.async_set_pack_choice(80, None)
+    await again.async_set_pack_choice(99, None)
+    assert again.pack_choice(80) is None
+    assert hass_storage[KEY]["data"]["foods"] == {"40": {"pack_choice": "cheapest"}}
+    with pytest.raises(ValueError):
+        await again.async_set_pack_choice(40, "dearest")
+
+
+async def test_data_saved_before_pack_choices_loads(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": STORAGE_VERSION,
+        "key": KEY,
+        "data": {"retailers": {"fake": {"1": {"product_uid": "fake-eggs-6"}}}},
+    }
+
+    memory = await loaded(hass)
+
+    assert memory.get("fake", 1) == RememberedProduct("fake-eggs-6", "")
+    assert memory.pack_choices() == {}
+
+
+async def test_pack_choices_it_cannot_read_are_skipped(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": STORAGE_VERSION,
+        "key": KEY,
+        "data": {
+            "retailers": [],
+            "foods": {
+                "1": {"pack_choice": "least_left_over"},
+                "2": {"pack_choice": "dearest"},
+                "three": {"pack_choice": "cheapest"},
+                "4": "cheapest",
+                "5": {},
+            },
+        },
+    }
+
+    memory = await loaded(hass)
+
+    assert memory.pack_choices() == {1: PackChoice.LEAST_LEFT_OVER}
+    assert memory.all("fake") == {}

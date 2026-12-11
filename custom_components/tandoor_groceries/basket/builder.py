@@ -13,15 +13,18 @@ everything else.
 - **Other foods** are searched for (5 candidates each), by the remembered search hint if there
   is one, else the food's name. A failed query leaves its lines unmatched, with the reason; if
   the whole search fails, the gateway's error is raised.
+- **The pack choice** ("cheapest" or "least left over", matching.py) is the food's own, saved
+  in the memory, else the basket's ``pack_choice``.
 - **Two foods on one product** become one line. When all their needs are in the same kind of
   unit and the packs can be counted, the packs are counted again for the combined need;
-  otherwise their quantities are added.
+  otherwise their quantities are added. The first food's pack choice is the line's.
 
 The result is a ``Proposal``. Its ``fingerprint`` is a SHA-256 over the retailer, the slot and
 every line's foods, product, quantity and unit price: any change to the basket changes it.
 ``Proposal.prepare_body`` gives the exact /v1/prepare body.
 
-No Home Assistant imports: the memory is anything with ``get(retailer, food_id)``.
+No Home Assistant imports: the memory is anything with ``get(retailer, food_id)`` and
+``pack_choice(food_id)``.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from .matching import (
     Flag,
     Match,
     Need,
+    PackChoice,
     PackCount,
     choose,
     match,
@@ -95,6 +99,8 @@ class ProposalLine:
     alternatives: tuple[Match, ...] = ()
     query: str | None = None
     """What was searched, for lines found by search."""
+    pack_choice: PackChoice = PackChoice.CHEAPEST
+    """How the product was chosen: the first food's own pack choice, else the basket's."""
 
     @property
     def product_uid(self) -> str:
@@ -199,6 +205,7 @@ class _Part:
     match: Match
     source: Source
     fixed: bool
+    pack_choice: PackChoice
     alternatives: tuple[Match, ...] = ()
     query: str | None = None
 
@@ -211,6 +218,7 @@ async def async_build_proposal(
     *,
     buy_anyway: Collection[int] = frozenset(),
     slot_id: str | None = None,
+    pack_choice: PackChoice = PackChoice.CHEAPEST,
 ) -> Proposal:
     """Build the basket for ``retailer`` from the shopping lines (see the module notes)."""
     left_out: list[LeftOut] = []
@@ -232,6 +240,7 @@ async def async_build_proposal(
     parts: list[_Part] = []
     unmatched: list[Unmatched] = []
     to_search: list[tuple[ShoppingLine, str, bool]] = []  # line, query, usual unavailable
+    choices = {line.food.id: memory.pack_choice(line.food.id) or pack_choice for line in wanted}
     for line in wanted:
         need = line_need(line)
         rec = remembered[line.food.id]
@@ -240,7 +249,9 @@ async def async_build_proposal(
             if product is not None:
                 fixed = rec.quantity if isinstance(rec.quantity, int) else None
                 found = match(product, need, rec.hint or line.food.name, quantity=fixed)
-                parts.append(_Part(line, need, found, "memory", fixed is not None))
+                parts.append(
+                    _Part(line, need, found, "memory", fixed is not None, choices[line.food.id])
+                )
                 continue
         text = (rec.hint if rec is not None and rec.hint else None) or line.food.name
         extra = frozenset({Flag.USUAL_UNAVAILABLE}) if rec is not None else frozenset()
@@ -266,7 +277,8 @@ async def async_build_proposal(
                 )
                 continue
             need = line_need(line)
-            chosen, alternatives = choose(query, need, result.candidates)
+            choice = choices[line.food.id]
+            chosen, alternatives = choose(query, need, result.candidates, pack_choice=choice)
             if chosen is None:
                 reason: UnmatchedReason = "none_available" if result.candidates else "nothing_found"
                 message = (
@@ -277,7 +289,7 @@ async def async_build_proposal(
                 unmatched.append(Unmatched(line, query, reason, message, None, extra))
                 continue
             chosen = _with_flags(chosen, extra)
-            parts.append(_Part(line, need, chosen, "search", False, alternatives, query))
+            parts.append(_Part(line, need, chosen, "search", False, choice, alternatives, query))
 
     proposal_lines = _merge(parts)
     total = sum((line.line_total for line in proposal_lines), Decimal(0))
@@ -352,6 +364,7 @@ def _merge(parts: Sequence[_Part]) -> list[ProposalLine]:
                 flags=frozenset(flags),
                 alternatives=tuple(alternatives.values()),
                 query=next((p.query for p in group if p.query), None),
+                pack_choice=first.pack_choice,
             )
         )
     return out

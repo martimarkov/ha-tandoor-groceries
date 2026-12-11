@@ -8,10 +8,21 @@ dropped; unknown stock (``null``) is kept and flagged. The rest are ranked by:
 1. word overlap with the query (the food's name, or its search hint): the share of the
    query's words found in the product's name, with simple plurals folded ("onion" matches
    "Onions", "tomato" matches "Tomatoes");
-2. how little would be left over at the needed amount, to the nearest 5% of the need, so
-   that labels such as "1.13L" and "1.136L" for the same 2-pint bottle don't decide it (a
-   candidate whose packs can't be counted against the need comes after every one that can);
-3. price per unit of the need (per g, ml, piece or item; per pack content when the amount is 0);
+2. stock: a product known to be in stock before one whose stock is unknown (Marti's answer
+   32), so an unknown one is picked only when nothing known to be in stock fits;
+3. the pack choice (Marti's answer 35), "cheapest" unless the basket or the food says
+   otherwise:
+
+   - **cheapest:** among the candidates whose packs can be counted against the need, the
+     lowest line total (packs × price). Any within 10p of that lowest total is a near-tie,
+     and among those the least left over wins (a second pass, not one sort key). Then the
+     other countable ones by line total, then those that can't be counted (or every one,
+     for a line typed with no amount) by price per unit;
+   - **least left over:** how little would be left over at the needed amount, to the nearest
+     5% of the need, so that labels such as "1.13L" and "1.136L" for the same 2-pint bottle
+     don't decide it (a candidate whose packs can't be counted comes after every one that
+     can); then price per unit of the need (per g, ml, piece or item; per pack content when
+     the amount is 0);
 4. the shop's own order.
 
 The best is chosen and flagged NEW; the rest are kept as alternatives.
@@ -22,7 +33,8 @@ The best is chosen and flagged NEW; the rest are kept as alternatives.
   are the only conversions;
 - the count unit and no unit mean pieces, which a counted pack ("6 Pack", "2 Pack 300g",
   loose or "each") can meet; a need in tins or jars counts the items in a pack ("4 x 400g" is 4);
-- anything else: 1 pack, flagged "check quantity";
+- anything else: 1 pack, flagged "check quantity" (also loose produce priced by weight,
+  flagged "sold by weight" too);
 - more than 6 packs: flagged;
 - an amount of 0 (typed "milk"): 1 pack.
 """
@@ -38,7 +50,7 @@ from enum import StrEnum
 from typing import Literal
 
 from ..gateway.models import Product
-from .packs import Pack, parse_pack
+from .packs import Pack, parse_pack, sold_by_weight
 
 type NeedKind = Literal["mass", "volume", "pieces", "items", "other"]
 
@@ -82,6 +94,17 @@ _WORD = re.compile(r"[a-z0-9]+")
 _PLACES = 6
 # Leftovers are ranked in steps of this share of the need.
 _LEFTOVER_STEP = 0.05
+# "cheapest": line totals within this of the lowest are a near-tie, settled by the leftover.
+NEAR_TIE = Decimal("0.10")
+
+
+class PackChoice(StrEnum):
+    """How the packs for a food are chosen (Marti's answer 35)."""
+
+    CHEAPEST = "cheapest"
+    """The lowest line total; the leftover only settles near-ties (within 10p)."""
+    LEAST_LEFT_OVER = "least_left_over"
+    """The least left over at the needed amount, then the price per unit."""
 
 
 class Flag(StrEnum):
@@ -97,6 +120,8 @@ class Flag(StrEnum):
     """The shop doesn't say whether it is in stock."""
     USUAL_UNAVAILABLE = "usual_unavailable"
     """The remembered product is gone, out of stock or has no price; this one was searched."""
+    SOLD_BY_WEIGHT = "sold_by_weight"
+    """Loose produce priced per kg: what one of it buys isn't known yet (PLAN.md 4.11)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +258,8 @@ def match(
     flags = set(count.flags)
     if product.in_stock is None:
         flags.add(Flag.STOCK_UNKNOWN)
+    if quantity is None and pack is None and sold_by_weight(product.name, product.unit_price):
+        flags.add(Flag.SOLD_BY_WEIGHT)
     return Match(
         product=product,
         pack=pack,
@@ -266,25 +293,82 @@ def _leftover_rank(m: Match, need: Need) -> tuple[bool, int]:
     return False, round(m.leftover / need.amount / _LEFTOVER_STEP)
 
 
-def rank(query: str, need: Need, candidates: Iterable[Product]) -> list[Match]:
-    """Return the usable candidates as matches, best first."""
+def _stock_rank(m: Match) -> int:
+    """Known to be in stock (0) before unknown stock (1)."""
+    return 0 if m.product.in_stock is True else 1
+
+
+def rank(
+    query: str,
+    need: Need,
+    candidates: Iterable[Product],
+    *,
+    pack_choice: PackChoice = PackChoice.CHEAPEST,
+) -> list[Match]:
+    """Return the usable candidates as matches, best first (see the module notes)."""
     matches = [(i, match(p, need, query)) for i, p in enumerate(candidates) if usable(p)]
-    matches.sort(
+    if pack_choice == PackChoice.LEAST_LEFT_OVER:
+        matches.sort(
+            key=lambda im: (
+                -im[1].score,
+                _stock_rank(im[1]),
+                _leftover_rank(im[1], need),
+                _unit_cost(im[1], need),
+                im[0],
+            )
+        )
+        return [m for _, m in matches]
+
+    tiers: dict[tuple[float, int], list[tuple[int, Match]]] = {}
+    for i, m in matches:
+        tiers.setdefault((-m.score, _stock_rank(m)), []).append((i, m))
+    ranked: list[Match] = []
+    for key in sorted(tiers):
+        ranked.extend(_cheapest_first(tiers[key], need))
+    return ranked
+
+
+def _cheapest_first(tier: list[tuple[int, Match]], need: Need) -> list[Match]:
+    """One tier (same word overlap and stock), for the "cheapest" pack choice."""
+    countable = [im for im in tier if need.amount > 0 and im[1].leftover is not None]
+    counted = {i for i, _ in countable}
+    others = sorted(
+        (im for im in tier if im[0] not in counted),
+        key=lambda im: (_unit_cost(im[1], need), im[0]),
+    )
+    countable.sort(
         key=lambda im: (
-            -im[1].score,
+            im[1].line_total,
             _leftover_rank(im[1], need),
             _unit_cost(im[1], need),
             im[0],
         )
     )
-    return [m for _, m in matches]
+    if countable:
+        # The near-tie pass: within 10p of the lowest total, the least left over wins.
+        lowest = countable[0][1].line_total
+        near = [im for im in countable if im[1].line_total - lowest <= NEAR_TIE]
+        near.sort(
+            key=lambda im: (
+                _leftover_rank(im[1], need),
+                im[1].line_total,
+                _unit_cost(im[1], need),
+                im[0],
+            )
+        )
+        countable = near + countable[len(near) :]
+    return [m for _, m in countable + others]
 
 
 def choose(
-    query: str, need: Need, candidates: Iterable[Product]
+    query: str,
+    need: Need,
+    candidates: Iterable[Product],
+    *,
+    pack_choice: PackChoice = PackChoice.CHEAPEST,
 ) -> tuple[Match | None, tuple[Match, ...]]:
     """Return the best candidate, flagged NEW, and the rest as alternatives (best first)."""
-    ranked = rank(query, need, candidates)
+    ranked = rank(query, need, candidates, pack_choice=pack_choice)
     if not ranked:
         return None, ()
     best = ranked[0]

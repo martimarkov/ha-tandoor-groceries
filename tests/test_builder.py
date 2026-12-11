@@ -15,14 +15,14 @@ from custom_components.tandoor_groceries.basket.builder import (
     Proposal,
     async_build_proposal,
 )
-from custom_components.tandoor_groceries.basket.matching import Flag
+from custom_components.tandoor_groceries.basket.matching import Flag, PackChoice
 from custom_components.tandoor_groceries.basket.memory import ProductMemory, RememberedProduct
 from custom_components.tandoor_groceries.gateway.api import GatewayClient, GatewayUpstreamError
 from custom_components.tandoor_groceries.gateway.models import PrepareResult, Product
 from custom_components.tandoor_groceries.shopping.merge import ShoppingLine
 from custom_components.tandoor_groceries.tandoor.models import Food
 
-from .fake_gateway import CATALOGUE, GATEWAY_TOKEN, GATEWAY_URL, FakeGateway
+from .fake_gateway import CATALOGUE, GATEWAY_TOKEN, GATEWAY_URL, FakeGateway, product
 
 PRODUCTS = {p["product_uid"]: Product.from_api(p) for p in CATALOGUE}
 
@@ -66,11 +66,19 @@ def line(
 class Memory:
     """A product memory in a dict, for tests that don't need Home Assistant's storage."""
 
-    def __init__(self, records: dict[tuple[str, int], RememberedProduct] | None = None) -> None:
+    def __init__(
+        self,
+        records: dict[tuple[str, int], RememberedProduct] | None = None,
+        pack_choices: dict[int, PackChoice] | None = None,
+    ) -> None:
         self.records = records or {}
+        self.pack_choices = pack_choices or {}
 
     def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
         return self.records.get((retailer, food_id))
+
+    def pack_choice(self, food_id: int) -> PackChoice | None:
+        return self.pack_choices.get(food_id)
 
 
 def remembered(uid: str, **kwargs: object) -> RememberedProduct:
@@ -342,6 +350,85 @@ async def test_merged_lines_with_a_fixed_rule_add_up(
     assert (eggs.product_uid, eggs.qty, eggs.source) == ("fake-eggs-6", 3, "search")
     assert eggs.food_ids == (EGGS.id, FREE_RANGE_EGGS.id)
     assert eggs.flags == {Flag.NEW}
+
+
+# -- the pack choice (answer 35 and its follow-up) ---------------------------------------------
+
+
+@pytest.fixture
+def flour_500g(gateway: FakeGateway) -> None:
+    """A 500 g bag next to the 1.5 kg one: 2 x £0.60 for 1 kg, against 1 x £0.95."""
+    gateway.products["fake-plain-flour-500g"] = product(
+        "fake-plain-flour-500g", "Fake Plain Flour 500g", 0.60, "500g", "kg", 1.20
+    )
+
+
+@pytest.mark.usefixtures("flour_500g")
+async def test_the_baskets_pack_choice(gateway: FakeGateway, gw: GatewayClient) -> None:
+    # 1 kg of flour, 1.2 litres of milk.
+    lines = [line(FLOUR, 1, "kg"), line(MILK, 1.2, "l")]
+
+    cheapest = await build(gw, lines)
+    least = await build(gw, lines, pack_choice=PackChoice.LEAST_LEFT_OVER)
+
+    assert products(cheapest) == [("fake-plain-flour-1500g", 1), ("fake-milk-4pt", 1)]
+    assert cheapest.total == Decimal("2.60")
+    assert {x.pack_choice for x in cheapest.lines} == {PackChoice.CHEAPEST}
+    assert products(least) == [("fake-plain-flour-500g", 2), ("fake-milk-1pt", 3)]
+    assert least.total == Decimal("3.30")
+    assert {x.pack_choice for x in least.lines} == {PackChoice.LEAST_LEFT_OVER}
+    assert least.fingerprint != cheapest.fingerprint
+
+
+@pytest.mark.usefixtures("flour_500g")
+async def test_a_foods_own_pack_choice_overrides_the_baskets(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    lines = [line(FLOUR, 1, "kg"), line(MILK, 1.2, "l")]
+
+    memory = Memory(pack_choices={FLOUR.id: PackChoice.LEAST_LEFT_OVER})
+    proposal = await build(gw, lines, memory)
+    assert products(proposal) == [("fake-plain-flour-500g", 2), ("fake-milk-4pt", 1)]
+    assert [x.pack_choice for x in proposal.lines] == [
+        PackChoice.LEAST_LEFT_OVER, PackChoice.CHEAPEST,
+    ]
+
+    memory = Memory(pack_choices={MILK.id: PackChoice.CHEAPEST})
+    proposal = await build(gw, lines, memory, pack_choice=PackChoice.LEAST_LEFT_OVER)
+    assert products(proposal) == [("fake-plain-flour-500g", 2), ("fake-milk-4pt", 1)]
+
+
+@pytest.mark.usefixtures("flour_500g")
+async def test_the_pack_choice_from_home_assistants_storage(
+    hass: HomeAssistant, gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = ProductMemory(hass, "entry-1")
+    await memory.async_load()
+    await memory.async_set_pack_choice(FLOUR.id, PackChoice.LEAST_LEFT_OVER)
+
+    proposal = await build(gw, [line(FLOUR, 1, "kg")], memory)
+    assert products(proposal) == [("fake-plain-flour-500g", 2)]
+
+    await memory.async_set_pack_choice(FLOUR.id, None)
+    proposal = await build(gw, [line(FLOUR, 1, "kg")], memory)
+    assert products(proposal) == [("fake-plain-flour-1500g", 1)]
+
+
+@pytest.mark.usefixtures("flour_500g")
+async def test_two_foods_on_one_product_take_the_first_foods_choice(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    plain_flour = Food(id=41, name="plain flour")
+    memory = Memory(pack_choices={plain_flour.id: PackChoice.LEAST_LEFT_OVER})
+
+    # 250 g of plain flour and 250 g of flour: either way each is one 500 g bag, so they share
+    # it, and the merged line carries the first food's choice.
+    proposal = await build(gw, [line(plain_flour, 250, "g"), line(FLOUR, 250, "g")], memory)
+
+    (merged,) = proposal.lines
+    assert (merged.product_uid, merged.qty) == ("fake-plain-flour-500g", 1)
+    assert merged.food_ids == (plain_flour.id, FLOUR.id)
+    assert merged.pack_choice == PackChoice.LEAST_LEFT_OVER
 
 
 # -- fingerprint and the prepare body -------------------------------------------------------------

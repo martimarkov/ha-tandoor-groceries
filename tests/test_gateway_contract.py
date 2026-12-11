@@ -177,6 +177,9 @@ class Memory:
     def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
         return self.records.get(food_id) if retailer == FAKE else None
 
+    def pack_choice(self, food_id: int) -> None:
+        return None
+
 
 # Foods whose choice is the same in the gateway's first 8 fake products and in the 30.
 MINCE = line(12, "mince", 500, "g")

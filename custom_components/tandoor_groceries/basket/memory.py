@@ -3,13 +3,19 @@
 Kept in Home Assistant's storage (``.storage/tandoor_groceries.<entry id>.products``), which
 Home Assistant's backups include. It is keyed by retailer, then Tandoor food id:
 
-    {"retailers": {"fake": {"8": {"product_uid": "fake-onion-loose", ...}}}}
+    {"retailers": {"fake": {"8": {"product_uid": "fake-onion-loose", ...}}},
+     "foods": {"80": {"pack_choice": "least_left_over"}}}
 
 Each record holds the product id, name and size, the pack amount and unit read from them, the
 last price, whether Marti confirmed it, a quantity rule ("auto" or a fixed number of packs), a
 Pantry location for booking deliveries in, and a search hint such as "loose brown onions".
 
-Nothing writes to it yet: the basket card (C1b) and approving a basket (C3) will call
+``foods`` holds per-food settings that hold at every retailer, whether or not a product is
+remembered: so far a food's own pack choice ("least left over" for fresh milk, say), which
+overrides the basket's (Marti's follow-up to answer 35). Data saved before it existed loads
+without it.
+
+Nothing writes products to it yet: the basket card (C1b) and approving a basket (C3) will call
 ``remember``. The basket builder only reads it.
 """
 
@@ -24,6 +30,7 @@ from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
 from ..gateway.models import Product
+from .matching import PackChoice
 from .packs import parse_pack
 
 STORAGE_VERSION = 1
@@ -145,6 +152,9 @@ class Remembered(Protocol):
     def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
         """The product remembered for this food at this retailer, if any."""
 
+    def pack_choice(self, food_id: int) -> PackChoice | None:
+        """The food's own pack choice, if it overrides the basket's."""
+
 
 class ProductMemory:
     """The product memory of one config entry."""
@@ -153,14 +163,15 @@ class ProductMemory:
         """Use the store ``tandoor_groceries.<entry_id>.products``."""
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, storage_key(entry_id))
         self._records: dict[str, dict[int, RememberedProduct]] = {}
+        self._pack_choices: dict[int, PackChoice] = {}
         self._loaded = False
 
     async def async_load(self) -> None:
-        """Read the store. A record that can't be read is skipped."""
+        """Read the store. A record or setting that can't be read is skipped."""
         data = await self._store.async_load() or {}
         records: dict[str, dict[int, RememberedProduct]] = {}
         retailers = data.get("retailers") if isinstance(data, dict) else None
-        for retailer, foods in (retailers or {}).items():
+        for retailer, foods in (retailers if isinstance(retailers, dict) else {}).items():
             if not isinstance(foods, dict):
                 continue
             for food_id, record in foods.items():
@@ -170,7 +181,15 @@ class ProductMemory:
                     )
                 except (KeyError, TypeError, ValueError):
                     continue
+        choices: dict[int, PackChoice] = {}
+        settings = data.get("foods") if isinstance(data, dict) else None
+        for food_id, setting in (settings if isinstance(settings, dict) else {}).items():
+            try:
+                choices[int(food_id)] = PackChoice(setting["pack_choice"])
+            except (KeyError, TypeError, ValueError):
+                continue
         self._records = records
+        self._pack_choices = choices
         self._loaded = True
 
     def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
@@ -200,6 +219,26 @@ class ProductMemory:
         await self._save()
         return True
 
+    def pack_choice(self, food_id: int) -> PackChoice | None:
+        """The food's own pack choice, if it overrides the basket's."""
+        self._check_loaded()
+        return self._pack_choices.get(int(food_id))
+
+    def pack_choices(self) -> dict[int, PackChoice]:
+        """Every food's own pack choice."""
+        self._check_loaded()
+        return dict(self._pack_choices)
+
+    async def async_set_pack_choice(self, food_id: int, choice: PackChoice | str | None) -> None:
+        """Set the food's own pack choice, or clear it with None (the basket's then holds)."""
+        self._check_loaded()
+        if choice is None:
+            if self._pack_choices.pop(int(food_id), None) is None:
+                return
+        else:
+            self._pack_choices[int(food_id)] = PackChoice(choice)
+        await self._save()
+
     def _check_loaded(self) -> None:
         if not self._loaded:
             raise RuntimeError("ProductMemory.async_load() must run first")
@@ -210,6 +249,10 @@ class ProductMemory:
                 "retailers": {
                     retailer: {str(food_id): rec.as_dict() for food_id, rec in foods.items()}
                     for retailer, foods in self._records.items()
-                }
+                },
+                "foods": {
+                    str(food_id): {"pack_choice": str(choice)}
+                    for food_id, choice in sorted(self._pack_choices.items())
+                },
             }
         )

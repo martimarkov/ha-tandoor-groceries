@@ -1,0 +1,338 @@
+{
+  "_note": "Real answer from the groceries gateway's POST /v1/search-batch for Sainsbury's, 11 December 2026. Public product names and prices only. For tests of the basket engine (PLAN 4.11).",
+  "request": {
+    "provider": "sainsburys",
+    "queries": [
+      "semi skimmed milk",
+      "brown onions",
+      "chopped tomatoes",
+      "plain flour"
+    ],
+    "limit": 5
+  },
+  "response": {
+    "provider": "sainsburys",
+    "results": [
+      {
+        "query": "semi skimmed milk",
+        "candidates": [
+          {
+            "product_uid": "1208450",
+            "name": "Sainsbury's British Semi Skimmed Milk, SO Organic 2.27L (4 pint)",
+            "price": 2.55,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.12,
+              "measure": "ltr",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000001208450",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "357937",
+            "name": "Sainsbury's British Semi Skimmed Milk 2.27L (4 pint)",
+            "price": 1.75,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.77,
+              "measure": "ltr",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000357937",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "1137637",
+            "name": "Sainsbury's British Semi Skimmed Milk 1.13L (2 pint)",
+            "price": 1.25,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.1,
+              "measure": "ltr",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05000181013566",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "3216620",
+            "name": "Cravendale Filtered Fresh Semi Skimmed Milk 2L Fresher for Longer",
+            "price": 2.65,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.33,
+              "measure": "ltr",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05000181024043",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "464390",
+            "name": "Sainsbury's British Semi Skimmed Milk 3.4L (6 pint)",
+            "price": 2.55,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.75,
+              "measure": "ltr",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05000181016574",
+            "shelf_life_days": null
+          }
+        ]
+      },
+      {
+        "query": "brown onions",
+        "candidates": [
+          {
+            "product_uid": "131544",
+            "name": "Sainsbury's Brown Onions x3",
+            "price": 1.1,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.37,
+              "measure": "ea",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000131544",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "8092264",
+            "name": "Sainsbury's Extra Large Brown Onions x2",
+            "price": 1.4,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.7,
+              "measure": "ea",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000450942",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "1373",
+            "name": "Sainsbury's Spring Onions Bunch 100g",
+            "price": 0.65,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.65,
+              "measure": "ea",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000001373",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "1192094",
+            "name": "Sainsbury's Onions Loose",
+            "price": 0.95,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.95,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "02673750000002",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "2448",
+            "name": "Sainsbury's Onions 1kg",
+            "price": 0.8,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.8,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000361712",
+            "shelf_life_days": null
+          }
+        ]
+      },
+      {
+        "query": "chopped tomatoes",
+        "candidates": [
+          {
+            "product_uid": "6365335",
+            "name": "Sainsbury's Chopped Tomatoes Can 400g",
+            "price": 0.45,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.13,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000001268423",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "7931400",
+            "name": "Mutti Finely Chopped Tomatoes 400g",
+            "price": 1,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 2.5,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000080042556",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "6365337",
+            "name": "Sainsbury's Italian Chopped Tomatoes 4×400g",
+            "price": 1.8,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.13,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000001268478",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "3422816",
+            "name": "Napolina Chopped Tomatoes 4x400g",
+            "price": 3.5,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 2.19,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05010061241699",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "2274379",
+            "name": "Napolina Chopped Tomatoes 400g",
+            "price": 0.75,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.88,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05016827901616",
+            "shelf_life_days": null
+          }
+        ]
+      },
+      {
+        "query": "plain flour",
+        "candidates": [
+          {
+            "product_uid": "3629",
+            "name": "Sainsbury's Plain Flour 1.5kg",
+            "price": 0.7,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.47,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000053327",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "88862",
+            "name": "Sainsbury's Plain Flour 500g",
+            "price": 0.45,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 0.9,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "00000000088862",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "7935697",
+            "name": "McDougalls 1.1kg Pre-Sifted Plain Flour",
+            "price": 1.65,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1.5,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05000354911897",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "8187600",
+            "name": "Homepride Plain Pre Sieved Flour 1.5kg",
+            "price": 1.5,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 1,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05012362001651",
+            "shelf_life_days": null
+          },
+          {
+            "product_uid": "2045528",
+            "name": "McDougalls 500g Pre-Sifted Plain Flour",
+            "price": 1.35,
+            "currency": "GBP",
+            "unit_price": {
+              "price": 2.7,
+              "measure": "kg",
+              "measure_amount": 1
+            },
+            "size": null,
+            "in_stock": true,
+            "gtin": "05010024113032",
+            "shelf_life_days": null
+          }
+        ]
+      }
+    ]
+  }
+}

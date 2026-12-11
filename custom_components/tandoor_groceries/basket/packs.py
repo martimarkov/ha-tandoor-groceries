@@ -10,7 +10,12 @@ understood, in this order of preference within one text:
 - a counted pack with a total: "2 Pack 300g" (2 items, 300 g in all);
 - an amount: "1.5kg", "500g", "2.272L", "568ml", "1L", "75cl";
 - a count: "6 Pack", "12 pack", "Pack of 6", "Eggs x12";
-- sold singly: "Loose" in the name, or a unit price per "each".
+- sold singly: "Loose" in the name, or a unit price per "each" (Sainsbury's writes "ea").
+
+Loose produce priced by weight is the exception: Sainsbury's "Onions Loose" costs £0.95 with a
+unit price of £0.95 per kg, so one of it is a kilo, not an onion. A "Loose" product whose unit
+price is per kg, g, litre or ml has no pack that can be read (None), so its packs can't be
+counted, and ``sold_by_weight`` says so for the basket's "check quantity" (PLAN.md 4.11).
 
 When the size gives only an amount and the name gives the same amount as a counted pack
 ("300g" and "Fake Chicken Breast Fillets 2 Pack 300g"), the name's item count is kept.
@@ -55,6 +60,21 @@ _UNITS: dict[str, tuple[Dimension, float]] = {
     "l": ("volume", 1000.0),
 }
 _UNIT = "|".join(sorted(_UNITS, key=len, reverse=True))
+
+# Unit-price measures, as the shops write them: what one "measure" is.
+_MEASURES: dict[str, Dimension] = {
+    "each": "count",
+    "ea": "count",
+    "kg": "mass",
+    "g": "mass",
+    "100g": "mass",
+    "ltr": "volume",
+    "litre": "volume",
+    "liter": "volume",
+    "l": "volume",
+    "ml": "volume",
+    "100ml": "volume",
+}
 _NUMBER = r"(?<![\d.])(\d+(?:\.\d+)?)"
 
 # "4 x 400g", "4X400g", and the same with a multiplication sign (U+00D7).
@@ -96,6 +116,7 @@ def parse_pack(
     """Return what one pack holds, from ``size`` first, then the name; None if neither says.
 
     ``unit_price`` may be the product's unit price or just its measure ("each", "kg").
+    Loose produce priced by weight has no pack that can be read (see ``sold_by_weight``).
     """
     from_size = _parse_text(size) if size else None
     from_name = _parse_text(name) if name else None
@@ -111,10 +132,28 @@ def parse_pack(
         return from_size
     if from_name is not None:
         return from_name
-    measure = unit_price.measure if isinstance(unit_price, UnitPrice) else unit_price
-    if (name and _LOOSE.search(name)) or (measure and measure.strip().casefold() == "each"):
+    dimension = measure_dimension(unit_price)
+    if sold_by_weight(name, unit_price):
+        return None
+    if (name and _LOOSE.search(name)) or dimension == "count":
         return Pack(items=1, amount=None, dimension="count", counted=True)
     return None
+
+
+def measure_dimension(unit_price: UnitPrice | str | None) -> Dimension | None:
+    """What a unit price is per: count ("each", "ea"), mass, volume, or None if not known."""
+    measure = unit_price.measure if isinstance(unit_price, UnitPrice) else unit_price
+    if not measure:
+        return None
+    return _MEASURES.get(measure.strip().casefold())
+
+
+def sold_by_weight(name: str | None, unit_price: UnitPrice | str | None) -> bool:
+    """A "Loose" product priced per kg, g, litre or ml: one of it is a weight, not an item."""
+    return bool(name and _LOOSE.search(name)) and measure_dimension(unit_price) in (
+        "mass",
+        "volume",
+    )
 
 
 def _same(a: float | None, b: float | None) -> bool:

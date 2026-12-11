@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.tandoor_groceries.basket.packs import Pack, parse_pack
+from custom_components.tandoor_groceries.basket.packs import (
+    Pack,
+    measure_dimension,
+    parse_pack,
+    sold_by_weight,
+)
 from custom_components.tandoor_groceries.gateway.models import Product, UnitPrice
 
 from .fake_gateway import CATALOGUE
@@ -61,6 +66,41 @@ def test_sold_singly() -> None:
     assert parse_pack(None, "Fake Lemon", UnitPrice("each", None)) == loose
     assert parse_pack(None, "Fake Lemon", "each") == loose
     assert parse_pack(None, "Fake Lemon", "kg") is None
+
+
+def test_ea_is_each() -> None:
+    # Sainsbury's writes the unit price's measure as "ea".
+    loose = Pack(1, None, "count", counted=True)
+    assert parse_pack(None, "Sainsbury's Lemon", UnitPrice("ea", None)) == loose
+    assert parse_pack(None, "Sainsbury's Lemon", "EA") == loose
+    assert parse_pack(None, "Sainsbury's Brown Onion Loose", "ea") == loose
+    assert measure_dimension("ea") == measure_dimension("each") == "count"
+
+
+@pytest.mark.parametrize("measure", ["kg", "g", "ltr", "l", "ml", "KG", "litre"])
+def test_loose_produce_priced_by_weight_has_no_pack(measure: str) -> None:
+    # "Sainsbury's Onions Loose" costs £0.95 at £0.95 per kg: one of it is a kilo.
+    name = "Sainsbury's Onions Loose"
+    assert parse_pack(None, name, UnitPrice(measure, None)) is None
+    assert parse_pack(None, name, measure) is None
+    assert sold_by_weight(name, measure)
+
+
+def test_only_loose_produce_is_sold_by_weight() -> None:
+    assert not sold_by_weight("Sainsbury's Onions Loose", "ea")
+    assert not sold_by_weight("Sainsbury's Onions Loose", None)
+    assert not sold_by_weight("Sainsbury's Onions 1kg", "kg")
+    assert not sold_by_weight(None, "kg")
+    # A loose product whose name gives an amount keeps it.
+    assert parse_pack(None, "Loose Carrots 1kg", "kg") == Pack(1, 1000.0, "mass")
+
+
+def test_measures() -> None:
+    assert measure_dimension(UnitPrice("ltr", None)) == "volume"
+    assert measure_dimension(" kg ") == "mass"
+    assert measure_dimension("100g") == "mass"
+    assert measure_dimension("bunch") is None
+    assert measure_dimension(None) is None
 
 
 def test_size_first_then_the_name() -> None:
