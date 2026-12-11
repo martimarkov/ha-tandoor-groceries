@@ -35,6 +35,11 @@ name typed in), the default Pantry place and the places that count (our househol
 only). Saving replaces all options, so every key is written each time; place ids are stored as
 numbers. The units and places come from what the integration last read, so the options need
 the entry to be running.
+
+With a gateway set, the options also hold the basket's mode, shop and pack choice
+(options.py ``GroceriesOptions``). The shops are the ones the gateway's health answer lists as
+switched on; if it doesn't answer, only the saved shop and the fake shop are offered. Without a
+gateway these keys aren't shown, and their saved values are kept.
 """
 
 from __future__ import annotations
@@ -68,26 +73,32 @@ from homeassistant.helpers.selector import (
 )
 from yarl import URL
 
+from .basket.matching import PackChoice
 from .const import (
     CONF_COUNT_UNIT,
     CONF_COUNTED_LOCATIONS,
     CONF_DEFAULT_LOCATION,
     CONF_GATEWAY_TOKEN,
     CONF_GATEWAY_URL,
+    CONF_MODE,
+    CONF_PACK_CHOICE,
+    CONF_RETAILER,
     CONF_USER_ID,
     CONF_USERNAME,
     DEFAULT_GATEWAY_URL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_URL,
     DOMAIN,
+    FAKE_RETAILER,
     LOGGER,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
+    MODES,
     REAUTH_GATEWAY,
 )
 from .gateway.api import GatewayAuthError, GatewayClient, GatewayError
 from .gateway.models import Health
-from .options import PantryOptions
+from .options import GroceriesOptions, PantryOptions
 from .tandoor.api import (
     TandoorAuthError,
     TandoorClient,
@@ -456,8 +467,53 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+async def _retailer_choices(hass: HomeAssistant, entry: ConfigEntry, saved: str) -> dict[str, str]:
+    """The shops the gateway has switched on, id to label; the saved one and fake if it fails."""
+    try:
+        health = await GatewayClient(
+            async_get_clientsession(hass),
+            entry.data[CONF_GATEWAY_URL],
+            entry.data[CONF_GATEWAY_TOKEN],
+        ).health()
+    except GatewayError as err:
+        LOGGER.debug("The gateway didn't list its shops for the options: %s", err)
+        return {saved: saved} | {FAKE_RETAILER: "Fake shop"}
+    choices = {rid: r.label for rid, r in health.retailers.items() if r.enabled}
+    return choices or {saved: saved} | {FAKE_RETAILER: "Fake shop"}
+
+
+def _groceries_schema(current: GroceriesOptions, retailers: Mapping[str, str]) -> dict:
+    """The basket options' fields, for an entry with a gateway.
+
+    A saved shop the gateway has since switched off isn't offered; the first one listed is.
+    """
+    retailer = current.retailer if current.retailer in retailers else next(iter(retailers))
+    return {
+        probatio.Required(CONF_MODE, default=current.mode): SelectSelector(
+            SelectSelectorConfig(
+                options=list(MODES), translation_key=CONF_MODE, mode=SelectSelectorMode.LIST
+            )
+        ),
+        probatio.Required(CONF_RETAILER, default=retailer): SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(value=rid, label=label) for rid, label in retailers.items()
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        probatio.Required(CONF_PACK_CHOICE, default=current.pack_choice.value): SelectSelector(
+            SelectSelectorConfig(
+                options=[choice.value for choice in PackChoice],
+                translation_key=CONF_PACK_CHOICE,
+                mode=SelectSelectorMode.LIST,
+            )
+        ),
+    }
+
+
 class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
-    """Options: poll interval, count unit and Pantry places. Saving them reloads the integration."""
+    """Options: poll interval, count unit, Pantry places and the basket's. Saving reloads."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -470,6 +526,9 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
         places = {loc.id: loc.name for loc in pantry.locations} if pantry else {}
         units = sorted({unit.name for unit in pantry.units}, key=str.casefold) if pantry else []
 
+        groceries = GroceriesOptions.from_options(entry.options)
+        has_gateway = bool(entry.data.get(CONF_GATEWAY_TOKEN))
+
         errors: dict[str, str] = {}
         if user_input is not None:
             count_unit = " ".join(str(user_input.get(CONF_COUNT_UNIT) or "").split())
@@ -477,6 +536,8 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                 errors[CONF_COUNT_UNIT] = "count_unit_empty"
             else:
                 default = user_input.get(CONF_DEFAULT_LOCATION)
+                if has_gateway:
+                    groceries = GroceriesOptions.from_options(user_input)
                 return self.async_create_entry(
                     data={
                         CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
@@ -485,6 +546,7 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                         CONF_COUNTED_LOCATIONS: sorted(
                             int(place) for place in user_input.get(CONF_COUNTED_LOCATIONS) or ()
                         ),
+                        **groceries.as_options(),
                     }
                 )
 
@@ -498,6 +560,13 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
         # Places deleted in Tandoor since they were chosen are left out of the suggestions.
         default = current.default_location if current.default_location in places else None
         counted = [str(place) for place in sorted(current.counted_locations) if place in places]
+        basket = (
+            _groceries_schema(
+                groceries, await _retailer_choices(self.hass, entry, groceries.retailer)
+            )
+            if has_gateway
+            else {}
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=probatio.Schema(
@@ -538,6 +607,7 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
+                    **basket,
                 }
             ),
             errors=errors,

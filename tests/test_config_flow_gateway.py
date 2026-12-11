@@ -343,3 +343,133 @@ async def test_tandoor_reauth_is_unchanged(
     result = await entry.start_reauth_flow(hass)
 
     assert result["step_id"] == "reauth_confirm"
+
+
+# -- the basket's options -----------------------------------------------------------------------
+
+
+def field(result: dict, name: str) -> tuple[object, object]:
+    for marker, selector in result["data_schema"].schema.items():
+        if str(marker) == name:
+            return marker, selector
+    raise KeyError(name)
+
+
+async def open_options(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    return result
+
+
+PANTRY_INPUT = {"scan_interval": 60, "count_unit": "piece"}
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_with_a_gateway_offer_the_basket(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+
+    assert result["data_schema"]({}) == PANTRY_INPUT | {
+        "mode": "dry",
+        "retailer": "fake",
+        "pack_choice": "cheapest",
+    }
+    assert field(result, "mode")[1].config["options"] == ["dry", "trolley", "live"]
+    assert field(result, "mode")[1].config["translation_key"] == "mode"
+    # The shops the gateway has switched on, by id, with its labels.
+    assert field(result, "retailer")[1].config["options"] == [
+        {"value": "fake", "label": "Fake shop"},
+        {"value": "tesco", "label": "Tesco"},
+        {"value": "sainsburys", "label": "Sainsbury's"},
+        {"value": "ocado", "label": "Ocado"},
+    ]
+    assert field(result, "pack_choice")[1].config["options"] == ["cheapest", "least_left_over"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        PANTRY_INPUT
+        | {"mode": "trolley", "retailer": "sainsburys", "pack_choice": "least_left_over"},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        "scan_interval": 60,
+        "count_unit": "piece",
+        "default_location": None,
+        "counted_locations": [],
+        "mode": "trolley",
+        "retailer": "sainsburys",
+        "pack_choice": "least_left_over",
+    }
+
+
+@pytest.mark.usefixtures("tandoor")
+async def test_options_without_a_gateway_hide_the_basket_and_keep_it(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    saved = {"mode": "live", "retailer": "tesco", "pack_choice": "least_left_over"}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=config_entry.title,
+        unique_id=config_entry.unique_id,
+        data=dict(config_entry.data),
+        options=saved,
+    )
+    result = await open_options(hass, entry)
+    for name in saved:
+        with pytest.raises(KeyError):
+            field(result, name)
+
+    await hass.config_entries.options.async_configure(result["flow_id"], PANTRY_INPUT)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert {key: entry.options[key] for key in saved} == saved
+
+
+@pytest.mark.usefixtures("tandoor")
+async def test_options_when_the_gateway_doesnt_answer(
+    hass: HomeAssistant, config_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(f"{GATEWAY_URL}/v1/health", exc=aiohttp.ClientConnectionError("down"))
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=config_entry.title,
+        unique_id=config_entry.unique_id,
+        data=with_gateway(config_entry).data,
+        options={"retailer": "sainsburys"},
+    )
+    result = await open_options(hass, entry)
+
+    assert field(result, "retailer")[1].config["options"] == [
+        {"value": "sainsburys", "label": "sainsburys"},
+        {"value": "fake", "label": "Fake shop"},
+    ]
+    assert result["data_schema"]({})["retailer"] == "sainsburys"
+
+
+@pytest.mark.usefixtures("tandoor")
+async def test_options_a_shop_switched_off_since_isnt_offered(
+    hass: HomeAssistant, config_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    gateway = FakeGateway()
+    health = gateway.health()
+    health["retailers"]["ocado"] |= {"enabled": False, "reason": "Switched off"}
+    aioclient_mock.get(f"{GATEWAY_URL}/v1/health", json=health)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=config_entry.title,
+        unique_id=config_entry.unique_id,
+        data=with_gateway(config_entry).data,
+        options={"retailer": "ocado"},
+    )
+    result = await open_options(hass, entry)
+
+    values = [o["value"] for o in field(result, "retailer")[1].config["options"]]
+    assert values == ["fake", "tesco", "sainsburys"]
+    assert result["data_schema"]({})["retailer"] == "fake"

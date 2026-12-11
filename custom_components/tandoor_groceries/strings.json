@@ -98,13 +98,19 @@
           "scan_interval": "Read the shopping list every",
           "count_unit": "Count unit",
           "default_location": "Default Pantry place",
-          "counted_locations": "Pantry places that count"
+          "counted_locations": "Pantry places that count",
+          "mode": "Mode",
+          "retailer": "Shop",
+          "pack_choice": "Packs"
         },
         "data_description": {
           "scan_interval": "Seconds, from 30 to 300. Each read asks only for what changed; every tenth read reads the whole list, which also catches lines deleted in Tandoor.",
           "count_unit": "The Tandoor unit for things you count, such as 3 onions. A shopping line with no unit is compared with Pantry entries in this unit, and amounts in it show without the unit name. Choose one of Tandoor's units or type another.",
           "default_location": "Where \"Book into the Pantry\" puts things when it is given no place.",
-          "counted_locations": "Only what is in these places is taken off the shopping list. Choose none to count every place of your household."
+          "counted_locations": "Only what is in these places is taken off the shopping list. Choose none to count every place of your household.",
+          "mode": "Dry run builds and prices the basket but writes nothing at the supermarket. Fill trolley also puts it in the real trolley; Book slot books the delivery too. The gateway's own limit can lower this.",
+          "retailer": "The shop a basket is built for, until another is chosen on the Groceries device. The fake shop is the gateway's pretend shop.",
+          "pack_choice": "Cheapest takes the cheapest packs that cover what's needed; when two cost within 10p of each other, the one leaving less over wins. Least left over takes the packs that leave least over. A food can have its own choice."
         }
       }
     },
@@ -297,6 +303,21 @@
           "name": "Note",
           "description": "Up to 256 characters. Deliveries use ha-delivery, the shop, the order number, then food and the food's id, such as \"ha-delivery sainsburys 1234567 food 12\"."
         }
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "dry": "Dry run",
+        "trolley": "Fill trolley",
+        "live": "Book slot"
+      }
+    },
+    "pack_choice": {
+      "options": {
+        "cheapest": "Cheapest",
+        "least_left_over": "Least left over"
       }
     }
   }

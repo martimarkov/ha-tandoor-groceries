@@ -490,7 +490,18 @@ async def test_reconfigure_cannot_connect(
 
 # -- options --------------------------------------------------------------------------------
 
-ALL_OPTIONS = {CONF_SCAN_INTERVAL, "count_unit", "default_location", "counted_locations"}
+ALL_OPTIONS = {
+    CONF_SCAN_INTERVAL,
+    "count_unit",
+    "default_location",
+    "counted_locations",
+    "mode",
+    "retailer",
+    "pack_choice",
+}
+# Without a gateway the basket's options aren't shown, but they are written (as saved, or the
+# defaults), as saving replaces every option.
+BASKET_DEFAULTS = {"mode": "dry", "retailer": "fake", "pack_choice": "cheapest"}
 
 
 async def open_options(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
@@ -565,6 +576,7 @@ async def test_options_every_key_written(
         "count_unit": "tin",
         "default_location": 3,
         "counted_locations": [1, 3],
+        **BASKET_DEFAULTS,
     }
     assert config_entry.state is ConfigEntryState.LOADED  # reloaded with them
 
@@ -586,6 +598,7 @@ async def test_options_left_empty_are_still_written(
         "count_unit": "piece",
         "default_location": None,
         "counted_locations": [],
+        **BASKET_DEFAULTS,
     }
 
 

@@ -35,6 +35,17 @@ MAX_SCAN_INTERVAL: Final = 300
 CONF_COUNT_UNIT: Final = "count_unit"
 CONF_DEFAULT_LOCATION: Final = "default_location"
 CONF_COUNTED_LOCATIONS: Final = "counted_locations"
+# Options for the basket (PLAN.md 5.5, answer 35), shown only when a gateway is set: the mode,
+# the shop a basket is built for, and how packs are chosen. Their defaults are in options.py.
+CONF_MODE: Final = "mode"
+CONF_RETAILER: Final = "retailer"
+CONF_PACK_CHOICE: Final = "pack_choice"
+# The modes HA may ask for, lowest first. The gateway's GATEWAY_MAX_MODE caps them, and may
+# also be "pay", which comes later (C6).
+MODES: Final = ("dry", "trolley", "live")
+GATEWAY_MODES: Final = ("dry", "trolley", "live", "pay")
+# The gateway's built-in pretend shop (GATEWAY_FAKE_SHOP); never a real supermarket.
+FAKE_RETAILER: Final = "fake"
 
 # Polling (PLAN.md 3.3). Every FULL_READ_EVERY-th shopping-list read is a full read, which
 # catches deleted entries; the others ask only for entries changed since the cursor: Tandoor's
@@ -46,6 +57,8 @@ LOCATIONS_INTERVAL: Final = timedelta(hours=1)
 TOKEN_INTERVAL: Final = timedelta(days=1)
 # Tandoor's own Home Assistant connector, and the user's "add to on hand when ticked" setting.
 HOURLY_CHECKS_INTERVAL: Final = timedelta(hours=1)
+# The gateway's /v1/health, which never contacts a shop.
+GATEWAY_INTERVAL: Final = timedelta(minutes=5)
 
 # Repair issues (their ids get the config entry id appended).
 ISSUE_CONNECTOR: Final = "connector_enabled"
