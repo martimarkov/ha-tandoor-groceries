@@ -8,15 +8,17 @@ Setting up a config entry:
    (coordinator.py); the token is read again daily, raising a notice if it can only read or
    runs out within 14 days;
 3. loads the list of foods Home Assistant marked on hand (onhand.py);
-4. with a gateway set, reads its health (coordinator.py ``GatewayCoordinator``); a gateway that
-   doesn't answer leaves its entities unavailable but doesn't hold up setup;
+4. with a gateway set, reads its health (coordinator.py ``GatewayCoordinator``), and loads the
+   product memory and the last basket (basket/runner.py); a gateway that doesn't answer leaves
+   its entities unavailable but doesn't hold up setup;
 5. sets up the platforms: the to-do list, and the sensors for the token's expiry and the
-   foods marked on hand; with a gateway, also the "Groceries" device's sensors;
+   foods marked on hand; with a gateway, also the "Groceries" device's sensors, its shop and
+   slot selects, and its "Build basket" button;
 6. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
 The actions (services.py) are registered once, in ``async_setup``. Removing the config entry
-also deletes its on-hand list.
+also deletes its on-hand list, its product memory and its basket.
 """
 
 from __future__ import annotations
@@ -29,8 +31,13 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from .basket.memory import ProductMemory
+from .basket.memory import storage_key as products_key
+from .basket.runner import BasketRunner
+from .basket.runner import storage_key as basket_key
 from .const import (
     CONF_GATEWAY_TOKEN,
     CONF_GATEWAY_URL,
@@ -47,17 +54,19 @@ from .coordinator import (
     TandoorData,
     TokenCoordinator,
     shown_items,
+    start_gateway_reauth,
 )
 from .gateway.api import GatewayClient
 from .issues import async_check_add_onhand, async_check_connector
 from .onhand import OnHandStore
+from .options import GroceriesOptions
 from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
 from .writer import ShoppingWriter
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.TODO]
-# Only with a gateway: none yet besides the sensors, which every entry has.
-GATEWAY_PLATFORMS: list[Platform] = []
+# Only with a gateway: the basket's shop and slot selects, and its build button.
+GATEWAY_PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.SELECT]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -112,7 +121,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         gateway_coordinator = GatewayCoordinator(hass, entry, gateway_client)
         # Not the first-refresh kind: a gateway that is down mustn't hold up the shopping list.
         await gateway_coordinator.async_refresh()
-        gateway = GatewayData(client=gateway_client, coordinator=gateway_coordinator)
+        memory = ProductMemory(hass, entry.entry_id)
+        await memory.async_load()
+        gateway = GatewayData(
+            client=gateway_client,
+            coordinator=gateway_coordinator,
+            memory=memory,
+            basket=_basket(hass, entry, gateway_client, gateway_coordinator, memory),
+        )
+        await gateway.basket.async_load()
         platforms += GATEWAY_PLATFORMS
 
     entry.runtime_data = TandoorData(
@@ -151,6 +168,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
     )
 
 
+def _basket(
+    hass: HomeAssistant,
+    entry: TandoorConfigEntry,
+    client: GatewayClient,
+    coordinator: GatewayCoordinator,
+    memory: ProductMemory,
+) -> BasketRunner:
+    """The basket of an entry with a gateway, built from the lines the to-do list shows."""
+    options = GroceriesOptions.from_options(entry.options)
+
+    async def read_tandoor() -> str | None:
+        """Read the list and the Pantry again; say so if Tandoor didn't answer."""
+        data = entry.runtime_data
+        await data.shopping.async_full_refresh()
+        await data.pantry.async_full_refresh()
+        for reader, what in ((data.shopping, "shopping list"), (data.pantry, "Pantry")):
+            if not reader.last_update_success:
+                return f"Can't read Tandoor's {what}: {reader.last_exception}"
+        return None
+
+    def label(retailer: str) -> str | None:
+        health = coordinator.data
+        status = health.retailers.get(retailer) if health is not None else None
+        return status.label if status is not None else None
+
+    return BasketRunner(
+        hass,
+        entry.entry_id,
+        client,
+        memory,
+        default_retailer=options.retailer,
+        pack_choice=options.pack_choice,
+        lines=lambda: [line for item in shown_items(entry) for line in item.lines],
+        read_tandoor=read_tandoor,
+        label=label,
+        refused=lambda: start_gateway_reauth(hass, entry),
+    )
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
     """Unload a config entry: the platforms it was set up with."""
     await hass.config_entries.async_unload_platforms_or_raise(
@@ -159,5 +215,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:
-    """The config entry was deleted: delete its on-hand list too (Tandoor keeps its on hand)."""
+    """The config entry was deleted: delete its on-hand list, product memory and basket too.
+
+    Tandoor keeps its on hand, and the gateway its shops' logins.
+    """
     await OnHandStore(hass, entry.entry_id).async_remove()
+    for key in (products_key(entry.entry_id), basket_key(entry.entry_id)):
+        await Store(hass, 1, key).async_remove()

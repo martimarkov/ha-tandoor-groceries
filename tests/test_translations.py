@@ -82,6 +82,7 @@ def _keys(module: object) -> set[str]:
 
 def test_every_exception_and_notice_has_text() -> None:
     from custom_components.tandoor_groceries import const, writer
+    from custom_components.tandoor_groceries.basket import runner
     from custom_components.tandoor_groceries.shopping import edits
 
     strings = load("strings.json")
@@ -90,7 +91,9 @@ def test_every_exception_and_notice_has_text() -> None:
     assert {"auth_failed", "update_failed"} <= literal  # the pattern still finds them
     issue_keys = {value for name, value in vars(const).items() if name.startswith("ISSUE_")}
 
-    assert literal | _keys(writer) | _keys(edits) <= set(strings["exceptions"]) | issue_keys
+    assert {"build_running", "slot_not_available"} <= _keys(runner)  # still found
+    used = literal | _keys(writer) | _keys(edits) | _keys(runner)
+    assert used <= set(strings["exceptions"]) | issue_keys
     assert issue_keys <= set(strings["issues"])
     for section in ("exceptions", "issues"):
         for key, text in strings[section].items():

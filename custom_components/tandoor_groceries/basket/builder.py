@@ -23,6 +23,12 @@ The result is a ``Proposal``. Its ``fingerprint`` is a SHA-256 over the retailer
 every line's foods, product, quantity and unit price: any change to the basket changes it.
 ``Proposal.prepare_body`` gives the exact /v1/prepare body.
 
+``Proposal.as_dict`` and ``from_dict`` save it as JSON and read it back (runner.py keeps it in
+Home Assistant's storage, so the basket outlives a restart). What is kept is what the basket
+shows and approves: each line's product, quantity, unit price, flags and source, and for each
+shopping line its food, unit, need, have and buy. Not kept: the Tandoor entries behind a line,
+and the other candidates a line could switch to.
+
 No Home Assistant imports: the memory is anything with ``get(retailer, food_id)`` and
 ``pack_choice(food_id)``.
 """
@@ -37,8 +43,9 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from ..gateway.api import GatewayClient, PrepareLine, clean_query, prepare_body
-from ..gateway.models import LookupResult, Product, QueryError
+from ..gateway.models import LookupResult, Product, QueryError, UnitPrice
 from ..shopping.merge import ShoppingLine
+from ..tandoor.models import Food
 from .matching import (
     MANY_PACKS,
     MAX_QTY,
@@ -122,6 +129,36 @@ class ProposalLine:
         """What ``qty`` packs cost."""
         return self.unit_price * self.qty
 
+    def as_dict(self) -> dict[str, Any]:
+        """The line as JSON (without its alternatives)."""
+        return {
+            "lines": [_shopping_line_dict(line) for line in self.lines],
+            "product": _product_dict(self.product),
+            "qty": self.qty,
+            "unit_price": str(self.unit_price),
+            "source": self.source,
+            "flags": sorted(self.flags),
+            "query": self.query,
+            "pack_choice": self.pack_choice.value,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ProposalLine:
+        """Read a line saved by ``as_dict``."""
+        source = data["source"]
+        if source not in ("memory", "search"):
+            raise ValueError(f"Unknown source {source!r}")
+        return cls(
+            lines=tuple(_shopping_line(line) for line in data["lines"]),
+            product=_product(data["product"]),
+            qty=int(data["qty"]),
+            unit_price=Decimal(data["unit_price"]),
+            source=source,
+            flags=frozenset(Flag(flag) for flag in data.get("flags", ())),
+            query=data.get("query"),
+            pack_choice=PackChoice(data.get("pack_choice", PackChoice.CHEAPEST)),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Proposal:
@@ -158,6 +195,135 @@ class Proposal:
             lines=[PrepareLine(line.product_uid, line.qty, line.unit_price) for line in self.lines],
             mode=mode,
         )
+
+    def as_dict(self) -> dict[str, Any]:
+        """The basket as JSON; ``from_dict`` reads it back."""
+        return {
+            "retailer": self.retailer,
+            "slot_id": self.slot_id,
+            "total": str(self.total),
+            "fingerprint": self.fingerprint,
+            "lines": [line.as_dict() for line in self.lines],
+            "left_out": [
+                {"line": _shopping_line_dict(item.line), "reason": item.reason}
+                for item in self.left_out
+            ],
+            "unmatched": [
+                {
+                    "line": _shopping_line_dict(item.line),
+                    "query": item.query,
+                    "reason": item.reason,
+                    "message": item.message,
+                    "flags": sorted(item.flags),
+                }
+                for item in self.unmatched
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Proposal:
+        """Read a basket saved by ``as_dict``. Raises KeyError, TypeError or ValueError."""
+        left_out = []
+        for item in data.get("left_out", ()):
+            if item["reason"] not in ("ticked", "covered", "check_units"):
+                raise ValueError(f"Unknown reason {item['reason']!r}")
+            left_out.append(LeftOut(_shopping_line(item["line"]), item["reason"]))
+        unmatched = []
+        for item in data.get("unmatched", ()):
+            if item["reason"] not in ("search_failed", "nothing_found", "none_available"):
+                raise ValueError(f"Unknown reason {item['reason']!r}")
+            unmatched.append(
+                Unmatched(
+                    line=_shopping_line(item["line"]),
+                    query=str(item["query"]),
+                    reason=item["reason"],
+                    message=str(item["message"]),
+                    flags=frozenset(Flag(flag) for flag in item.get("flags", ())),
+                )
+            )
+        slot_id = data.get("slot_id")
+        return cls(
+            retailer=str(data["retailer"]),
+            slot_id=str(slot_id) if slot_id is not None else None,
+            lines=tuple(ProposalLine.from_dict(line) for line in data["lines"]),
+            left_out=tuple(left_out),
+            unmatched=tuple(unmatched),
+            total=Decimal(data["total"]),
+            fingerprint=str(data["fingerprint"]),
+        )
+
+
+def _shopping_line_dict(line: ShoppingLine) -> dict[str, Any]:
+    return {
+        "food_id": line.food.id,
+        "food": line.food.name,
+        "unit": line.unit,
+        "is_count_unit": line.is_count_unit,
+        "checked": line.checked,
+        "need": line.need,
+        "have": line.have,
+        "buy": line.buy,
+        "check_units": line.check_units,
+    }
+
+
+def _shopping_line(data: dict[str, Any]) -> ShoppingLine:
+    """A saved shopping line: its food and amounts, without the Tandoor entries behind it."""
+    return ShoppingLine(
+        food=Food(id=int(data["food_id"]), name=str(data["food"])),
+        unit=str(data["unit"]),
+        is_count_unit=bool(data["is_count_unit"]),
+        checked=bool(data["checked"]),
+        need=float(data["need"]),
+        have=float(data["have"]),
+        buy=float(data["buy"]),
+        check_units=bool(data["check_units"]),
+        entries=(),
+    )
+
+
+def _money_text(value: Decimal | None) -> str | None:
+    return str(value) if value is not None else None
+
+
+def _money(value: Any) -> Decimal | None:
+    return Decimal(value) if value is not None else None
+
+
+def _product_dict(product: Product) -> dict[str, Any]:
+    return {
+        "product_uid": product.product_uid,
+        "name": product.name,
+        "price": _money_text(product.price),
+        "currency": product.currency,
+        "unit_price": {
+            "measure": product.unit_price.measure,
+            "price": _money_text(product.unit_price.price),
+        }
+        if product.unit_price is not None
+        else None,
+        "size": product.size,
+        "in_stock": product.in_stock,
+        "gtin": product.gtin,
+        "shelf_life_days": product.shelf_life_days,
+    }
+
+
+def _product(data: dict[str, Any]) -> Product:
+    unit_price = data.get("unit_price")
+    return Product(
+        product_uid=str(data["product_uid"]),
+        name=str(data["name"]),
+        price=_money(data.get("price")),
+        currency=str(data.get("currency") or "GBP"),
+        unit_price=UnitPrice(str(unit_price["measure"]), _money(unit_price.get("price")))
+        if unit_price is not None
+        else None,
+        size=data.get("size"),
+        in_stock=data.get("in_stock"),
+        gtin=data.get("gtin"),
+        shelf_life_days=data.get("shelf_life_days"),
+    )
 
 
 def fingerprint(retailer: str, slot_id: str | None, lines: Iterable[ProposalLine]) -> str:

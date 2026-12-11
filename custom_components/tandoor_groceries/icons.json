@@ -22,6 +22,30 @@
           "missing": "mdi:account-off-outline",
           "error": "mdi:account-alert-outline"
         }
+      },
+      "basket_total": {
+        "default": "mdi:basket-outline"
+      },
+      "basket_status": {
+        "default": "mdi:basket-check-outline",
+        "state": {
+          "idle": "mdi:basket-outline",
+          "building": "mdi:basket-fill",
+          "failed": "mdi:basket-remove-outline"
+        }
+      }
+    },
+    "select": {
+      "retailer": {
+        "default": "mdi:store-outline"
+      },
+      "delivery_slot": {
+        "default": "mdi:truck-delivery-outline"
+      }
+    },
+    "button": {
+      "build_basket": {
+        "default": "mdi:basket-plus-outline"
       }
     }
   },

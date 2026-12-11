@@ -178,6 +178,94 @@
             "name": "Busy with"
           }
         }
+      },
+      "basket_total": {
+        "name": "Basket total",
+        "state_attributes": {
+          "retailer": {
+            "name": "Shop"
+          },
+          "slot": {
+            "name": "Delivery slot"
+          },
+          "slot_id": {
+            "name": "Slot id"
+          },
+          "built_at": {
+            "name": "Built"
+          },
+          "line_count": {
+            "name": "Lines"
+          },
+          "new_count": {
+            "name": "New products"
+          },
+          "flagged_count": {
+            "name": "Lines to check"
+          },
+          "left_out_count": {
+            "name": "Left out"
+          },
+          "unmatched_count": {
+            "name": "Not found"
+          },
+          "short_fingerprint": {
+            "name": "Fingerprint"
+          },
+          "lines": {
+            "name": "Basket lines"
+          },
+          "left_out": {
+            "name": "Left out lines"
+          },
+          "unmatched": {
+            "name": "Lines not found"
+          }
+        }
+      },
+      "basket_status": {
+        "name": "Basket status",
+        "state": {
+          "idle": "Not built yet",
+          "building": "Building",
+          "review": "Ready to review",
+          "failed": "Failed"
+        },
+        "state_attributes": {
+          "error": {
+            "name": "Error"
+          }
+        }
+      }
+    },
+    "select": {
+      "retailer": {
+        "name": "Retailer",
+        "state": {
+          "fake": "Fake shop",
+          "tesco": "Tesco",
+          "sainsburys": "Sainsbury's",
+          "ocado": "Ocado"
+        }
+      },
+      "delivery_slot": {
+        "name": "Delivery slot",
+        "state": {
+          "no_slot": "No slot"
+        },
+        "state_attributes": {
+          "slot_id": {
+            "name": "Slot id"
+          },
+          "error": {
+            "name": "Error"
+          }
+        }
+      }
+    },
+    "button": {
+      "build_basket": {
+        "name": "Build basket"
       }
     }
   },
@@ -238,6 +326,15 @@
     },
     "gateway_failed": {
       "message": "The groceries gateway didn't answer: {error}"
+    },
+    "build_running": {
+      "message": "The basket is being built already. Wait for that build to finish."
+    },
+    "build_failed": {
+      "message": "Building the basket failed: {error}"
+    },
+    "slot_not_available": {
+      "message": "{shop} doesn't offer the delivery slot \"{slot}\" now. Choose one of the slots the delivery slot select lists."
     }
   },
   "issues": {

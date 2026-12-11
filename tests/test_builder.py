@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from decimal import Decimal
 
 import pytest
@@ -493,3 +494,75 @@ async def test_an_empty_basket_has_nothing_to_prepare(
 
     with pytest.raises(ValueError):
         proposal.prepare_body("c1-test-0001", "dry", 150)
+
+
+# -- saved and read back ----------------------------------------------------------------------
+
+
+async def test_a_proposal_saved_as_json_and_read_back(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = Memory({("fake", EGGS.id): remembered("fake-eggs-6", quantity=2)})
+    gateway.products["fake-eggs-6"]["in_stock"] = None
+    proposal = await build(
+        gw,
+        [line(ONION, 3), line(MINCE, 250, "g"), line(BEEF_MINCE, 200, "g"), line(EGGS, 6),
+         line(MILK, 2, "l"), line(FLOUR, 120, "kg"), line(UNICORN, 1),
+         line(CHEDDAR, 1, checked=True), line(GARLIC, 2, have=3)],
+        memory,
+        slot_id="fake-2026-12-10-08",
+        pack_choice=PackChoice.LEAST_LEFT_OVER,
+    )
+    assert proposal.unmatched and proposal.left_out  # every part is there
+
+    saved = json.loads(json.dumps(proposal.as_dict()))  # as Home Assistant's storage keeps it
+    again = Proposal.from_dict(saved)
+
+    assert again.as_dict() == saved
+    assert again.total == proposal.total
+    assert again.fingerprint == proposal.fingerprint
+    assert again.slot_id == "fake-2026-12-10-08"
+    assert again.prepare_body("c1", "dry", 150) == proposal.prepare_body("c1", "dry", 150)
+    for before, after in zip(proposal.lines, again.lines, strict=True):
+        assert after.product == before.product
+        assert (after.qty, after.unit_price, after.source) == (
+            before.qty, before.unit_price, before.source
+        )
+        assert after.flags == before.flags
+        assert after.pack_choice is PackChoice.LEAST_LEFT_OVER
+        assert after.food_names == before.food_names
+        assert after.alternatives == ()  # not kept
+    eggs = next(x for x in again.lines if x.product_uid == "fake-eggs-6")
+    assert eggs.source == "memory"
+    assert eggs.product.in_stock is None
+    assert [(x.line.food, x.reason) for x in again.left_out] == [
+        (x.line.food, x.reason) for x in proposal.left_out
+    ]
+    assert [(x.line.food.name, x.reason, x.message) for x in again.unmatched] == [
+        ("unicorn", "nothing_found", 'Nothing found for "unicorn"')
+    ]
+    # A shopping line keeps its food and amounts, not the Tandoor entries behind it.
+    garlic = next(x.line for x in again.left_out if x.line.food == GARLIC)
+    assert (garlic.need, garlic.have, garlic.buy, garlic.unit) == (2, 3, 0, "piece")
+    assert garlic.entries == ()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d.pop("total"),
+        lambda d: d["lines"][0].update(source="guess"),
+        lambda d: d["lines"][0].update(flags=["shiny"]),
+        lambda d: d["lines"][0].update(unit_price="cheap"),
+        lambda d: d["left_out"].append({"line": d["lines"][0]["lines"][0], "reason": "bored"}),
+    ],
+    ids=["no total", "source", "flag", "price", "reason"],
+)
+async def test_a_saved_proposal_that_doesnt_fit_is_refused(
+    gateway: FakeGateway, gw: GatewayClient, change: Callable[[dict], object]
+) -> None:
+    saved = (await build(gw, [line(ONION, 3)])).as_dict()
+    change(saved)
+
+    with pytest.raises((KeyError, TypeError, ValueError, ArithmeticError)):
+        Proposal.from_dict(saved)

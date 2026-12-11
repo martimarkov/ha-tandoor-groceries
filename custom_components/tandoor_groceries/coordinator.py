@@ -73,6 +73,8 @@ from .tandoor.models import (
 )
 
 if TYPE_CHECKING:
+    from .basket.memory import ProductMemory
+    from .basket.runner import BasketRunner
     from .onhand import OnHandStore
     from .writer import ShoppingWriter
 
@@ -98,10 +100,13 @@ class TandoorData:
 
 @dataclass
 class GatewayData:
-    """The groceries gateway of a config entry: its client and its health."""
+    """The groceries gateway of a config entry: its client, its health and the basket."""
 
     client: GatewayClient
     coordinator: GatewayCoordinator
+    memory: ProductMemory
+    """Which product is bought for each food, and each food's own pack choice."""
+    basket: BasketRunner
 
 
 type TandoorConfigEntry = ConfigEntry[TandoorData]
