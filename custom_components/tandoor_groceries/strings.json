@@ -13,6 +13,18 @@
           "api_token": "Starts with tda_"
         }
       },
+      "gateway": {
+        "title": "Connect the supermarket gateway",
+        "description": "The groceries gateway looks up supermarket products and prices for the basket, and later fills the trolley. Paste its token to connect it now, or leave the token empty to skip it; you can add it later with Reconfigure.",
+        "data": {
+          "gateway_url": "Gateway address",
+          "gateway_token": "Gateway token"
+        },
+        "data_description": {
+          "gateway_url": "The address the gateway listens on, starting with http:// or https://",
+          "gateway_token": "GATEWAY_TOKEN from the gateway's gateway.env. Leave it empty to skip the gateway."
+        }
+      },
       "reauth_confirm": {
         "title": "Tandoor refused the token",
         "description": "Tandoor at {url} no longer accepts the token for {username}. Paste a new API token for the same Tandoor user.",
@@ -23,7 +35,22 @@
           "api_token": "Starts with tda_"
         }
       },
+      "reauth_gateway": {
+        "title": "The gateway refused the token",
+        "description": "The groceries gateway at {url} no longer accepts Home Assistant's token. Paste its current token (GATEWAY_TOKEN from the gateway's gateway.env).",
+        "data": {
+          "gateway_token": "Gateway token"
+        }
+      },
       "reconfigure": {
+        "title": "Reconfigure Tandoor Groceries",
+        "description": "What would you like to change?",
+        "menu_options": {
+          "reconfigure_tandoor": "Tandoor address",
+          "reconfigure_gateway": "Supermarket gateway"
+        }
+      },
+      "reconfigure_tandoor": {
         "title": "Change Tandoor's address",
         "description": "The token stays the same. It must work at the new address for the same Tandoor user ({username}).",
         "data": {
@@ -32,19 +59,32 @@
         "data_description": {
           "url": "The new address you open Tandoor at, starting with http:// or https://. It can be Tandoor's address on the home network."
         }
+      },
+      "reconfigure_gateway": {
+        "title": "Change the supermarket gateway",
+        "description": "Leave the token empty to keep the one saved. To stop using the gateway, clear both the address and the token.",
+        "data": {
+          "gateway_url": "Gateway address",
+          "gateway_token": "Gateway token"
+        },
+        "data_description": {
+          "gateway_url": "The address the gateway listens on, starting with http:// or https://",
+          "gateway_token": "GATEWAY_TOKEN from the gateway's gateway.env. Leave it empty to keep the saved one."
+        }
       }
     },
     "error": {
       "invalid_url": "Enter a full address starting with http:// or https://.",
-      "invalid_auth": "Tandoor refused the token. Check that you copied all of it and that it hasn't expired or been deleted.",
-      "cannot_connect": "Can't reach Tandoor at that address.",
+      "invalid_auth": "The token was refused. Check that you copied all of it and that it hasn't expired, been deleted or been replaced.",
+      "cannot_connect": "Can't reach it at that address.",
       "not_tandoor": "Something answered at that address, but not the way Tandoor 2.x does.",
       "add_onhand_on": "Turn off \"add to on hand when ticked\" in Tandoor's shopping settings, then try again. With it on, Tandoor clears a food's \"on hand\" whenever a line is changed.",
       "no_household": "This Tandoor user isn't in a household. Add them to one in Tandoor's space settings.",
       "no_pantry_access": "This Tandoor user may not read the Pantry. They need at least the \"user\" role in the space.",
       "unknown": "Unexpected error. The Home Assistant log has the details.",
       "wrong_account": "That token belongs to a different Tandoor user. Use a token for the same user this was set up with.",
-      "token_read_only": "This token can only read. Make a read and write token in Tandoor (Settings → API) and use that."
+      "token_read_only": "This token can only read. Make a read and write token in Tandoor (Settings → API) and use that.",
+      "token_needed": "Paste the gateway's token: none is saved yet."
     },
     "abort": {
       "already_configured": "This Tandoor user is already set up."

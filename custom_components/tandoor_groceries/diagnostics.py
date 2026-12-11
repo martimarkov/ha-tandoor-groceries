@@ -1,8 +1,7 @@
-"""Diagnostics: what the integration last read from Tandoor, without the token.
+"""Diagnostics: what the integration last read from Tandoor, without the tokens.
 
-The token is redacted, and so is anything that ends in its last 4 characters. Shopping entries
-and the Pantry appear as counts, plus the food names on the list and the foods Home Assistant
-marked on hand.
+The Tandoor token and the gateway's token are redacted. Shopping entries and the Pantry
+appear as counts, plus the food names on the list and the foods Home Assistant marked on hand.
 """
 
 from __future__ import annotations
@@ -13,9 +12,10 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_API_TOKEN
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_GATEWAY_TOKEN
 from .coordinator import TandoorConfigEntry
 
-TO_REDACT = {CONF_API_TOKEN}
+TO_REDACT = {CONF_API_TOKEN, CONF_GATEWAY_TOKEN}
 
 
 def _iso(value: Any) -> str | None:

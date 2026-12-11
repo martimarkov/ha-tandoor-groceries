@@ -16,9 +16,19 @@ Setup asks for Tandoor's address and an API token, then checks, in this order:
 The unique id is ``<host>-<user id>`` (the port is added when it isn't the scheme's default). It
 stays the same when the address changes through Reconfigure, so entity ids never change.
 
+Then the ``gateway`` step asks for the groceries gateway's address and token (PLAN.md 3.2). Both
+may be left out: without a token the gateway is skipped, and can be added later through
+Reconfigure. With one, ``GET /v1/health`` must answer: a 401 is "invalid_auth", anything else
+that fails "cannot_connect". The address and token are saved in the entry's data.
+
 Reauth asks for a new token only; Reconfigure for a new address only. Both run the same checks,
 and a token that belongs to a different Tandoor user shows "wrong_account" on the form, which
 stays open for another try.
+
+Reconfigure is a menu: "Tandoor address" (above) or "Supermarket gateway", the gateway form
+again with the saved address and the token left blank to keep it; clearing both stops using
+the gateway. A gateway that refuses its token while running starts a reauth with
+``{"gateway": True}`` in its data, which asks for the gateway's token only (``reauth_gateway``).
 
 The options (Configure) are the poll interval, the count unit (one of Tandoor's units, or any
 name typed in), the default Pantry place and the places that count (our household's places
@@ -62,15 +72,21 @@ from .const import (
     CONF_COUNT_UNIT,
     CONF_COUNTED_LOCATIONS,
     CONF_DEFAULT_LOCATION,
+    CONF_GATEWAY_TOKEN,
+    CONF_GATEWAY_URL,
     CONF_USER_ID,
     CONF_USERNAME,
+    DEFAULT_GATEWAY_URL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_URL,
     DOMAIN,
     LOGGER,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
+    REAUTH_GATEWAY,
 )
+from .gateway.api import GatewayAuthError, GatewayClient, GatewayError
+from .gateway.models import Health
 from .options import PantryOptions
 from .tandoor.api import (
     TandoorAuthError,
@@ -177,6 +193,47 @@ async def _token_can_write(client: TandoorClient, token: str) -> bool:
     return not ours or any(listed.can_write for listed in ours)
 
 
+async def check_gateway(hass: HomeAssistant, url: str, token: str) -> Health:
+    """Ask the gateway for its health (which never calls a shop); raise CheckFailed if it fails."""
+    client = GatewayClient(async_get_clientsession(hass), url, token)
+    try:
+        return await client.health()
+    except GatewayAuthError as err:
+        raise CheckFailed("invalid_auth") from err
+    except GatewayError as err:
+        LOGGER.debug("The gateway at %s didn't answer its health check: %s", url, err)
+        raise CheckFailed("cannot_connect") from err
+
+
+async def _gateway_checked(
+    hass: HomeAssistant, url_text: str, token: str, errors: dict[str, str]
+) -> dict[str, str] | None:
+    """Check a gateway address and token; return the entry data for them, or None (``errors``)."""
+    try:
+        url = normalize_url(url_text)
+        await check_gateway(hass, url, token)
+    except CheckFailed as err:
+        errors["base"] = err.error
+    except Exception:  # noqa: BLE001  (any surprise becomes "unknown" on the form)
+        LOGGER.exception("Unexpected error while checking the gateway")
+        errors["base"] = "unknown"
+    else:
+        return {CONF_GATEWAY_URL: url, CONF_GATEWAY_TOKEN: token}
+    return None
+
+
+def _gateway_schema(url: str | None) -> probatio.Schema:
+    """The gateway form: the address (suggested, so it can be cleared) and the token."""
+    return probatio.Schema(
+        {
+            probatio.Optional(
+                CONF_GATEWAY_URL, description={"suggested_value": url}
+            ): _URL_SELECTOR,
+            probatio.Optional(probatio.Secret(CONF_GATEWAY_TOKEN)): _TOKEN_SELECTOR,
+        }
+    )
+
+
 async def _checked(
     hass: HomeAssistant,
     url: str,
@@ -196,9 +253,14 @@ async def _checked(
 
 
 class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Set up Tandoor Groceries: Tandoor's address and an API token."""
+    """Set up Tandoor Groceries: Tandoor's address and an API token, then the gateway."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        """Nothing checked yet."""
+        self._title = ""
+        self._tandoor: dict[str, Any] = {}
 
     @staticmethod
     @callback
@@ -223,15 +285,14 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
                 if account is not None:
                     await self.async_set_unique_id(unique_id_for(url, account.user_id))
                     self._abort_if_unique_id_configured()
-                    return self.async_create_entry(
-                        title=f"{account.display_name} ({account.household})",
-                        data={
-                            CONF_URL: url,
-                            CONF_API_TOKEN: token,
-                            CONF_USER_ID: account.user_id,
-                            CONF_USERNAME: account.username,
-                        },
-                    )
+                    self._title = f"{account.display_name} ({account.household})"
+                    self._tandoor = {
+                        CONF_URL: url,
+                        CONF_API_TOKEN: token,
+                        CONF_USER_ID: account.user_id,
+                        CONF_USERNAME: account.username,
+                    }
+                    return await self.async_step_gateway()
 
         url_default = (user_input or {}).get(CONF_URL, DEFAULT_URL)
         return self.async_show_form(
@@ -245,9 +306,54 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_gateway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the gateway's address and token; without a token the gateway is skipped."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = (user_input.get(CONF_GATEWAY_TOKEN) or "").strip()
+            if not token:
+                return self.async_create_entry(title=self._title, data=self._tandoor)
+            url_text = user_input.get(CONF_GATEWAY_URL) or ""
+            gateway = await _gateway_checked(self.hass, url_text, token, errors)
+            if gateway is not None:
+                return self.async_create_entry(
+                    title=self._title, data={**self._tandoor, **gateway}
+                )
+
+        url = (user_input or {}).get(CONF_GATEWAY_URL, DEFAULT_GATEWAY_URL)
+        return self.async_show_form(
+            step_id="gateway", data_schema=_gateway_schema(url), errors=errors
+        )
+
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
-        """Tandoor refused the token: ask for a new one."""
+        """Tandoor, or the gateway (``{"gateway": True}``), refused its token: ask for a new one."""
+        if entry_data.get(REAUTH_GATEWAY):
+            return await self.async_step_reauth_gateway()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_gateway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the gateway's new token, and check it at the saved address."""
+        entry = self._get_reauth_entry()
+        url = entry.data.get(CONF_GATEWAY_URL) or DEFAULT_GATEWAY_URL
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input[CONF_GATEWAY_TOKEN].strip()
+            gateway = await _gateway_checked(self.hass, url, token, errors)
+            if gateway is not None:
+                return self.async_update_reload_and_abort(entry, data_updates=gateway)
+
+        return self.async_show_form(
+            step_id="reauth_gateway",
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_GATEWAY_TOKEN)): _TOKEN_SELECTOR}
+            ),
+            errors=errors,
+            description_placeholders={"url": url},
+        )
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -281,6 +387,14 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Choose what to change: Tandoor's address or the supermarket gateway."""
+        return self.async_show_menu(
+            step_id="reconfigure", menu_options=["reconfigure_tandoor", "reconfigure_gateway"]
+        )
+
+    async def async_step_reconfigure_tandoor(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Change Tandoor's address; the token stays and must work there for the same user."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
@@ -300,12 +414,45 @@ class TandoorGroceriesConfigFlow(ConfigFlow, domain=DOMAIN):
 
         url_default = (user_input or entry.data)[CONF_URL]
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="reconfigure_tandoor",
             data_schema=probatio.Schema(
                 {probatio.Required(CONF_URL, default=url_default): _URL_SELECTOR}
             ),
             errors=errors,
             description_placeholders={"username": entry.data.get(CONF_USERNAME, "")},
+        )
+
+    async def async_step_reconfigure_gateway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add, change or stop using the gateway. A blank token keeps the saved one."""
+        entry = self._get_reconfigure_entry()
+        saved_token = entry.data.get(CONF_GATEWAY_TOKEN)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            url_text = (user_input.get(CONF_GATEWAY_URL) or "").strip()
+            token = (user_input.get(CONF_GATEWAY_TOKEN) or "").strip()
+            if not url_text and not token:
+                data = {
+                    key: value
+                    for key, value in entry.data.items()
+                    if key not in (CONF_GATEWAY_URL, CONF_GATEWAY_TOKEN)
+                }
+                return self.async_update_reload_and_abort(entry, data=data)
+            if not token and not saved_token:
+                errors["base"] = "token_needed"
+            else:
+                gateway = await _gateway_checked(
+                    self.hass, url_text, token or saved_token or "", errors
+                )
+                if gateway is not None:
+                    return self.async_update_reload_and_abort(entry, data_updates=gateway)
+
+        url = (user_input or {}).get(
+            CONF_GATEWAY_URL, entry.data.get(CONF_GATEWAY_URL, DEFAULT_GATEWAY_URL)
+        )
+        return self.async_show_form(
+            step_id="reconfigure_gateway", data_schema=_gateway_schema(url), errors=errors
         )
 
 

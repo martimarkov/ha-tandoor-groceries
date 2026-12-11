@@ -53,6 +53,7 @@ def test_texts_pass_hassfests_other_rules() -> None:
 def test_every_flow_error_and_abort_has_text() -> None:
     source = (COMPONENT / "config_flow.py").read_text()
     used_errors = set(re.findall(r'CheckFailed\("(\w+)"\)', source)) | {"unknown"}
+    used_errors |= set(re.findall(r'errors\["base"\] = "(\w+)"', source))
     options_errors = set(re.findall(r'errors\[\w+\] = "(\w+)"', source))
     used_aborts = set(re.findall(r'async_abort\(reason="(\w+)"\)', source)) | {
         "already_configured"
@@ -61,6 +62,7 @@ def test_every_flow_error_and_abort_has_text() -> None:
     config, options = strings["config"], strings["options"]
 
     assert "count_unit_empty" in options_errors  # the pattern still finds them
+    assert {"token_needed", "invalid_auth"} <= used_errors
     assert used_errors <= set(config["error"])
     assert options_errors <= set(options["error"])
     assert used_aborts <= set(config["abort"]) | set(options["abort"])

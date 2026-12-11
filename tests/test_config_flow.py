@@ -70,6 +70,10 @@ async def test_user_happy_path(
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_URL: f" {BASE_URL}/ ", CONF_API_TOKEN: f" {TOKEN} "}
     )
+    # Then the gateway, skipped here (no token).
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "gateway"
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "alex (Home)"
@@ -114,7 +118,7 @@ async def test_user_bad_token(hass: HomeAssistant, tandoor: FakeTandoor, status:
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["step_id"] == "gateway"  # the Tandoor checks passed
 
 
 @pytest.mark.parametrize(
@@ -175,7 +179,7 @@ async def test_user_shopping_add_onhand_on(hass: HomeAssistant, tandoor: FakeTan
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["step_id"] == "gateway"  # the Tandoor checks passed
 
 
 async def test_user_without_household(hass: HomeAssistant, tandoor: FakeTandoor) -> None:
@@ -217,7 +221,7 @@ async def test_user_read_only_token(hass: HomeAssistant, tandoor: FakeTandoor) -
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["step_id"] == "gateway"  # the Tandoor checks passed
 
 
 @pytest.mark.parametrize(
@@ -243,7 +247,8 @@ async def test_user_token_scope_unknown_passes(
         flow_id, {CONF_URL: BASE_URL, CONF_API_TOKEN: TOKEN}
     )
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "gateway"
 
 
 async def test_user_unexpected_error(hass: HomeAssistant, tandoor: FakeTandoor) -> None:
@@ -408,6 +413,16 @@ async def test_reauth_refuses_shopping_add_onhand(
 LAN_URL = "http://192.168.1.80:8002"
 
 
+async def start_reconfigure_tandoor(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    """Open Reconfigure and choose "Tandoor address" in its menu."""
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["reconfigure_tandoor", "reconfigure_gateway"]
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "reconfigure_tandoor"}
+    )
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_address(
     hass: HomeAssistant,
@@ -416,9 +431,9 @@ async def test_reconfigure_address(
 ) -> None:
     FakeTandoor(base_url=LAN_URL).register(aioclient_mock)
     config_entry.add_to_hass(hass)
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await start_reconfigure_tandoor(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "reconfigure_tandoor"
     assert result["data_schema"]({})[CONF_URL] == BASE_URL
 
     result = await hass.config_entries.flow.async_configure(
@@ -443,14 +458,14 @@ async def test_reconfigure_to_another_users_tandoor(
     other.user_space[0]["user"] |= SAM
     other.register(aioclient_mock)
     config_entry.add_to_hass(hass)
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await start_reconfigure_tandoor(hass, config_entry)
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: LAN_URL}
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "reconfigure_tandoor"
     assert result["errors"] == {"base": "wrong_account"}
     assert config_entry.data[CONF_URL] == BASE_URL
 
@@ -462,7 +477,7 @@ async def test_reconfigure_cannot_connect(
     other.errors["/api/user-space/all_personal/"] = aiohttp.ClientConnectionError("refused")
     other.register(aioclient_mock)
     config_entry.add_to_hass(hass)
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await start_reconfigure_tandoor(hass, config_entry)
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: LAN_URL}

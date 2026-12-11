@@ -17,6 +17,14 @@ DEFAULT_URL: Final = "https://tandoor.example.com"
 CONF_USER_ID: Final = "user_id"
 CONF_USERNAME: Final = "username"
 
+# The groceries gateway (PLAN.md 3.2, 4.3), saved in the config entry too; both absent when it
+# was skipped. A gateway reauth is started with REAUTH_GATEWAY set in its data, so the flow asks
+# for the gateway's token rather than Tandoor's.
+CONF_GATEWAY_URL: Final = "gateway_url"
+CONF_GATEWAY_TOKEN: Final = "gateway_token"
+DEFAULT_GATEWAY_URL: Final = "http://groceries.example.com:7880"
+REAUTH_GATEWAY: Final = "gateway"
+
 # Options: how often the shopping list is read, in seconds.
 DEFAULT_SCAN_INTERVAL: Final = 60
 MIN_SCAN_INTERVAL: Final = 30
