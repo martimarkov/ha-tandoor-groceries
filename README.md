@@ -66,6 +66,58 @@ Tandoor's Pantry already holds, and (later) builds a supermarket basket from it.
   list is longer than the 1000 entries Tandoor sends, when "add to on hand when
   ticked" is on (checked hourly), and when the token can only read.
 
+### The supermarket basket (with a groceries gateway)
+
+These need the groceries gateway (the `swanyard` branch of the open-supermarkets
+fork), added at setup or later with Reconfigure. Nothing here puts anything in a
+real trolley, books a slot or pays: the basket is built and priced only.
+
+- **Setup:** after Tandoor, a second step asks for the gateway's address and
+  token, checked against its `/v1/health` (which never contacts a shop). Leave
+  the token empty to skip it. Reconfigure offers "Tandoor address" or
+  "Supermarket gateway" (a blank token keeps the saved one; clearing both stops
+  using the gateway). A gateway that refuses its token asks for the new one,
+  without touching Tandoor's.
+- **Options** (only with a gateway): the mode (Dry run, Fill trolley or Book slot;
+  only Dry run is used so far), the shop the basket is built for (the gateway's
+  pretend `fake` shop by default), and how packs are chosen (Cheapest, the
+  default, or Least left over).
+- **A "Groceries" device:**
+  - `sensor.groceries_basket_total`: the last basket's total in £, with the shop,
+    slot, when it was built, the counts (lines, new, to check, left out, not
+    found), the fingerprint's first 8 characters, and the lists `lines`,
+    `left_out` and `unmatched` for a Markdown card (not kept by the recorder);
+  - `sensor.groceries_basket_status`: idle, building, review or failed, with the
+    reason in plain words ("Sainsbury's needs a new login");
+  - `sensor.groceries_mode`: the lower of the option and the gateway's
+    `GATEWAY_MAX_MODE`;
+  - `sensor.groceries_<shop>_login`: each real shop's last login check (ok,
+    expired, missing, error, unknown);
+  - `select.groceries_retailer` and `select.groceries_delivery_slot` (the shop's
+    available slots, read when the shop changes and before each build);
+  - `button.groceries_build_basket`.
+- **Building:** reads the list and the Pantry again, then prices the lines the
+  to-do list shows: remembered products by id, the rest by one search. Lines the
+  Pantry covers, lines in units the Pantry doesn't match ("check units") and
+  ticked lines are left out and listed. One build runs at a time. The basket and
+  the choices are kept over a restart.
+- **Actions:** `tandoor_groceries.build_basket` (optionally for a `retailer` and
+  `slot_id`) answers the total, the counts and the lines, for an automation;
+  `tandoor_groceries.set_pack_choice` gives one food its own pack choice
+  (`cheapest`, `least_left_over`, or `default` for the option's), at every shop.
+
+## Setting it up
+
+1. In Tandoor, under Settings → Shopping, turn off "add to on hand when ticked".
+2. In Tandoor, under Settings → API, make a token with read and write access.
+   Set its **Valid Until** far ahead, for example 31 December 2099: Tandoor needs
+   a date (a token without one counts as expired), and its form starts at one
+   year ahead. Home Assistant still warns 14 days before the date, as a safety
+   net.
+3. In Home Assistant, add "Tandoor Groceries" with Tandoor's address and that
+   token. In the next step, paste the groceries gateway's token, or leave it
+   empty to add the gateway later.
+
 ## Development
 
 Python 3.14 and [uv](https://docs.astral.sh/uv/):
@@ -81,9 +133,9 @@ The live tests (`-m live`) talk to a local test Tandoor as its test user alex.
 `zz-ha-a3-…`, changes them through the to-do list, and deletes all of them again
 afterwards, also when a test fails. One test briefly turns on alex's "add to on
 hand when ticked" and turns it off again; another makes a read-only token and
-deletes it. `tests/test_live_a4.py` books `zz-ha-a4-…` foods into the Pantry and
-marks them on hand through the actions; its clean-up deletes those Pantry entries,
-clears on hand and deletes the foods.
+deletes it. `tests/test_live_a4.py` adds `zz-ha-a4-…` foods to the list, books
+them into the Pantry and marks them on hand through the actions; its clean-up
+deletes those shopping and Pantry entries, clears on hand and deletes the foods.
 
 The tests use `pytest-homeassistant`, Home Assistant's own test package, pinned to
 the Home Assistant version this targets (2026.12.0). Their JSON fixtures were
@@ -131,6 +183,19 @@ uv run python scripts/dev_ha.py have-it food-12               # tandoor_grocerie
 uv run python scripts/dev_ha.py set-on-hand onion off         # "Need it again"
 uv run python scripts/dev_ha.py options                       # show the options
 uv run python scripts/dev_ha.py options default_location=Cupboard counted_locations=Fridge,Cupboard
+```
+
+The gateway and the basket, against a gateway on this Mac only (its token is
+read from a file and never printed):
+
+```shell
+uv run python scripts/dev_ha.py add-tandoor --gateway http://127.0.0.1:7881 --gateway-token-file TOKEN_FILE
+uv run python scripts/dev_ha.py gateway http://127.0.0.1:7881 --gateway-token-file TOKEN_FILE  # Reconfigure
+uv run python scripts/dev_ha.py gateway off                   # stop using the gateway
+uv run python scripts/dev_ha.py build                         # tandoor_groceries.build_basket
+uv run python scripts/dev_ha.py build fake --slot fake-2026-12-12-18
+uv run python scripts/dev_ha.py pack-choice flour least_left_over   # or cheapest, default
+uv run python scripts/dev_ha.py basket                        # the Groceries device's entities
 ```
 
 - Its configuration is `dev/ha-config/configuration.yaml`, deliberately minimal:

@@ -30,6 +30,19 @@ named by its Tandoor id (digits) or its name:
     uv run python scripts/dev_ha.py options count_unit=piece default_location=Cupboard \
         counted_locations=Fridge,Cupboard scan_interval=60     change some; the rest stay
 
+The supermarket gateway and the basket (C1b). Only a gateway on 127.0.0.1 or localhost is
+accepted, and its token is read from a file and never printed:
+
+    uv run python scripts/dev_ha.py add-tandoor --gateway http://127.0.0.1:7881 \
+        --gateway-token-file /path/to/token     set up with the gateway step filled in
+    uv run python scripts/dev_ha.py gateway http://127.0.0.1:7881 --gateway-token-file F
+                                                Reconfigure → Supermarket gateway
+    uv run python scripts/dev_ha.py gateway off stop using the gateway
+    uv run python scripts/dev_ha.py build       tandoor_groceries.build_basket, summarised
+    uv run python scripts/dev_ha.py build fake --slot fake-2026-12-12-18   for a shop and slot
+    uv run python scripts/dev_ha.py pack-choice flour least_left_over   (or cheapest, default)
+    uv run python scripts/dev_ha.py basket      the basket sensors, selects, mode and logins
+
 Items are named by id (from ``items``) or by their exact text. Reading and changing the local
 test Tandoor directly, as the test user (``--user``, default sam), to play "someone in Tandoor":
 
@@ -309,22 +322,66 @@ async def onboard(ha: DevHA, _args: argparse.Namespace) -> None:
     print(f"Done: {HA_URL} (user 'dev')")
 
 
+def gateway_login(args: argparse.Namespace) -> dict[str, str]:
+    """The gateway step's answer: a local gateway and the token in --gateway-token-file."""
+    if args.gateway_token_file is None:
+        sys.exit("Give the gateway's token in a file: --gateway-token-file FILE")
+    return {
+        "gateway_url": local_only(args.gateway),
+        "gateway_token": args.gateway_token_file.read_text().strip(),
+    }
+
+
 async def add_tandoor(ha: DevHA, args: argparse.Namespace) -> None:
     await ha.sign_in()
     base_url, token = tandoor_login(args.user, args.token_file)
     status, flow = await ha.rest("POST", "/api/config/config_entries/flow", {"handler": DOMAIN})
     if status != 200:
         sys.exit(f"Starting the setup failed: HTTP {status}: {flow}")
-    status, result = await ha.rest(
-        "POST",
-        f"/api/config/config_entries/flow/{flow['flow_id']}",
-        {"url": base_url, "api_token": token},
-    )
+    path = f"/api/config/config_entries/flow/{flow['flow_id']}"
+    status, result = await ha.rest("POST", path, {"url": base_url, "api_token": token})
+    if result.get("step_id") == "gateway":
+        # The gateway step: filled in with --gateway, else skipped.
+        answer = gateway_login(args) if args.gateway else {}
+        status, result = await ha.rest("POST", path, answer)
+        if result.get("type") == "form":
+            print(f"gateway step refused: {result.get('errors')}; nothing added")
+            await ha.rest("DELETE", path)
+            return
     if result.get("type") == "create_entry":
         entry = result["result"]
         print(f"Added '{entry['title']}' ({entry['entry_id']}) for {base_url}")
     else:
         print(f"Not added: {result.get('type')} {result.get('reason') or result.get('errors')}")
+
+
+async def gateway(ha: DevHA, args: argparse.Namespace) -> None:
+    """Reconfigure → Supermarket gateway: add or change the gateway, or ``off`` to stop."""
+    (target, *_) = need(args, 1, "URL --gateway-token-file FILE | off")
+    await ha.sign_in()
+    (entry, *_) = await ha.entries(DOMAIN) or [None]
+    if entry is None:
+        sys.exit("No Tandoor Groceries entry: run add-tandoor first.")
+    status, menu = await ha.rest(
+        "POST",
+        "/api/config/config_entries/flow",
+        {"handler": DOMAIN, "entry_id": entry["entry_id"], "source": "reconfigure"},
+    )
+    if status != 200 or menu.get("type") != "menu":
+        sys.exit(f"Reconfigure didn't open: HTTP {status}: {menu}")
+    path = f"/api/config/config_entries/flow/{menu['flow_id']}"
+    await ha.rest("POST", path, {"next_step_id": "reconfigure_gateway"})
+    if target == "off":
+        answer = {"gateway_url": "", "gateway_token": ""}
+    else:
+        args.gateway = target
+        answer = gateway_login(args)
+    _, result = await ha.rest("POST", path, answer)
+    if result.get("type") == "form":
+        print(f"gateway: refused: {result.get('errors')}")
+        await ha.rest("DELETE", path)
+    else:
+        print(f"gateway: {result.get('reason') or result.get('type')}")
 
 
 async def reauth(ha: DevHA, args: argparse.Namespace) -> None:
@@ -461,6 +518,94 @@ async def set_on_hand(ha: DevHA, args: argparse.Namespace) -> None:
     if state not in ("on", "off"):
         sys.exit("Usage: dev_ha.py set-on-hand FOOD on|off")
     await call_service(ha, DOMAIN, "set_on_hand", {**food_field(food), "on_hand": state == "on"})
+
+
+# -- the basket ---------------------------------------------------------------------------------
+
+BASKET_ENTITIES = (
+    "sensor.groceries_basket_total",
+    "sensor.groceries_basket_status",
+    "sensor.groceries_mode",
+    "select.groceries_retailer",
+    "select.groceries_delivery_slot",
+    "button.groceries_build_basket",
+)
+
+
+def print_basket(basket: dict[str, Any]) -> None:
+    """A basket (the action's answer, or the total sensor's attributes), one line per line."""
+    print(
+        f"{basket['retailer']}, slot {basket.get('slot') or 'none'}: "
+        f"{basket['line_count']} lines ({basket['new_count']} new, {basket['flagged_count']} "
+        f"to check), {basket['left_out_count']} left out, {basket['unmatched_count']} not found; "
+        f"fingerprint {basket['short_fingerprint']}"
+    )
+    for line in basket["lines"]:
+        flags = f"  [{', '.join(line['flags'])}]" if line["flags"] else ""
+        print(
+            f"  {line['food']}: {line['qty']} × {line['product']} = £{line['line_total']:.2f}"
+            f"  ({line['source']}){flags}"
+        )
+    for item in basket["left_out"]:
+        print(f"  left out: {item['food']} ({item['reason']})")
+    for item in basket["unmatched"]:
+        print(f"  not found: {item['food']} ({item['message']})")
+
+
+async def build(ha: DevHA, args: argparse.Namespace) -> None:
+    """tandoor_groceries.build_basket, for the selects' shop and slot or the ones given."""
+    await ha.sign_in()
+    data: dict[str, Any] = {}
+    if args.args:
+        data["retailer"] = args.args[0]
+    if args.slot:
+        data["slot_id"] = args.slot
+    code, body = await ha.rest(
+        "POST", f"/api/services/{DOMAIN}/build_basket?return_response", data
+    )
+    if code != 200:
+        message = body.get("message") if isinstance(body, dict) else body
+        print(f"build_basket: refused (HTTP {code}): {message}")
+        return
+    basket = body["service_response"]
+    print(f"build_basket: £{basket['total']:.2f}")
+    print_basket(basket)
+
+
+async def pack_choice(ha: DevHA, args: argparse.Namespace) -> None:
+    food, choice, *_ = need(args, 2, "FOOD cheapest|least_left_over|default")
+    await call_service(ha, DOMAIN, "set_pack_choice", {**food_field(food), "choice": choice})
+
+
+async def basket(ha: DevHA, _args: argparse.Namespace) -> None:
+    """The Groceries device: the last basket, its status, the mode, the selects, the logins."""
+    await ha.sign_in()
+    code, states = await ha.rest("GET", "/api/states")
+    if code != 200:
+        sys.exit(f"Reading the states failed: HTTP {code}")
+    by_id = {state["entity_id"]: state for state in states}
+    logins = sorted(e for e in by_id if e.startswith("sensor.groceries_") and e.endswith("_login"))
+    for entity_id in (*BASKET_ENTITIES, *logins):
+        state = by_id.get(entity_id)
+        if state is None:
+            print(f"{entity_id}: missing")
+            continue
+        attributes = state["attributes"]
+        extra = ""
+        if entity_id.startswith("select."):
+            extra = f"  options {attributes.get('options')}"
+            if attributes.get("error"):
+                extra += f"  error {attributes['error']!r}"
+        elif entity_id == "sensor.groceries_basket_status" and attributes.get("error"):
+            extra = f"  error {attributes['error']!r}"
+        elif entity_id == "sensor.groceries_mode":
+            chosen, cap = attributes.get("chosen"), attributes.get("mode_cap")
+            extra = f"  (chosen {chosen}, gateway cap {cap})"
+        print(f"{entity_id}: {state['state']}{extra}")
+    total = by_id.get("sensor.groceries_basket_total")
+    if total is not None and "lines" in total["attributes"]:
+        print(f"basket, built {total['attributes']['built_at']}:")
+        print_basket(total["attributes"])
 
 
 def _place_values(field: dict[str, Any], text: str) -> list[str]:
@@ -640,6 +785,10 @@ COMMANDS = {
     "have-it": have_it,
     "set-on-hand": set_on_hand,
     "options": options,
+    "gateway": gateway,
+    "build": build,
+    "pack-choice": pack_choice,
+    "basket": basket,
     "tandoor": tandoor,
 }
 
@@ -657,6 +806,11 @@ async def main() -> None:
     parser.add_argument("--location", help="book-in: a Pantry place's name or id")
     parser.add_argument("--expires", help="book-in: use-by date, YYYY-MM-DD")
     parser.add_argument("--note", help="book-in: a note; the same note again books nothing")
+    parser.add_argument("--gateway", help="add-tandoor: a local gateway's address")
+    parser.add_argument(
+        "--gateway-token-file", type=Path, help="add-tandoor, gateway: a file holding its token"
+    )
+    parser.add_argument("--slot", help="build: an available slot's id")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare()
