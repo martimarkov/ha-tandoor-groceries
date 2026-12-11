@@ -34,6 +34,7 @@ from homeassistant.const import (
     CONF_URL,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant.common import MockConfigEntry
 from yarl import URL
 
@@ -228,7 +229,18 @@ async def shopping(live: Live, name: str) -> list[int]:
 # -- the cases ----------------------------------------------------------------------------------
 
 
+async def test_book_in_refuses_a_food_tandoor_does_not_have(live: Live) -> None:
+    """A typo mustn't make a new food (answer 28)."""
+    with pytest.raises(ServiceValidationError) as raised:
+        await action(live.hass, "book_in", food=RICE, amount=2, unit="kg", note=NOTE)
+
+    assert raised.value.translation_key == "food_not_found"
+    assert await _zz_pantry(live.raw) == []
+    assert [f["name"] for f in await _zz_foods(live.raw)] == []
+
+
 async def test_book_in_twice_with_one_note_gives_one_entry(live: Live) -> None:
+    await add_item(live.hass, f"1 {RICE}")  # the food, as a typed-in line makes it
     first = await action(live.hass, "book_in", food=RICE, amount=2, unit="kg", note=NOTE)
     second = await action(live.hass, "book_in", food=RICE, amount=2, unit="kg", note=NOTE)
 
@@ -296,7 +308,7 @@ async def test_have_it_then_need_it_again(live: Live) -> None:
 
 
 async def test_set_on_hand_by_name(live: Live) -> None:
-    await action(live.hass, "book_in", food=TOMATOES, amount=1, unit="tin")  # makes the food
+    await add_item(live.hass, f"1 tin {TOMATOES}")  # makes the food
 
     await action(live.hass, "set_on_hand", food=TOMATOES.upper(), on_hand=True)
     assert (await food(live.raw, TOMATOES))["food_onhand"] is True

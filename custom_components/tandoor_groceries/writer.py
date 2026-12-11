@@ -30,7 +30,9 @@ The actions follow the same rules, under the same lock:
 - ``async_book_in`` (PLAN.md 3.8): one Pantry entry, created with POST, the only Pantry write
   Home Assistant ever makes (no PATCH, no DELETE). The place must be one of our household's,
   read fresh so its exact current name is sent; a food given by id is read for its exact
-  current name too (Tandoor renames whatever is sent under another name). With a note, the
+  current name too (Tandoor renames whatever is sent under another name). A food given by
+  name must exist in Tandoor (by name or plural): an unknown name is refused rather than made,
+  so a typo can't add a new food (answer 28). With a note, the
   food's Pantry entries (empty ones too) are read first, and an entry with the same note means
   it was booked already: nothing is created, so running it twice is safe. The Pantry is read
   again afterwards. It doesn't touch the shopping list, so the on-hand guard doesn't apply.
@@ -228,7 +230,7 @@ class ShoppingWriter:
     ) -> Booking:
         """Book something into the Pantry: one new entry, unless one with ``note`` is there.
 
-        The food is given by id, or by name (found by name or plural, or created by Tandoor).
+        The food is given by id, or by name (found by name or plural; refused if Tandoor has none).
         ``unit`` defaults to the count unit and must be one of Tandoor's units (or the count unit).
         ``location`` is a place id or name of our household, by default the options' place.
         """
@@ -237,23 +239,18 @@ class ShoppingWriter:
                 async with self._sending("Pantry booking", full_read=False):
                     place = await self._our_place(location)
                     unit_name = await self._unit_name(unit)
-                    if food_id is not None:
-                        food: Food | None = await self._food(food_id)
-                    else:
-                        food = await self._client.find_food(food_name or "")
-                    if note and food is not None:
+                    food = await self._food(food_id, food_name)
+                    if note:
                         for existing in await self._client.get_inventory_entries(
                             food.id, include_empty=True
                         ):
                             if existing.note == note:
                                 LOGGER.debug("Already booked in as entry %s", existing.id)
                                 return Booking(created=False, entry_id=existing.id)
-                    # A food Tandoor doesn't have yet is sent by name alone, and Tandoor makes it.
-                    name = food.name if food is not None else " ".join((food_name or "").split())
                     created = await self._client.create_inventory_entry(
                         location=place,
-                        food_id=food.id if food is not None else None,
-                        food_name=name,
+                        food_id=food.id,
+                        food_name=food.name,
                         unit_name=unit_name,
                         amount=amount,
                         expires=expires,

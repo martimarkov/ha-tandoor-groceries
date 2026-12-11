@@ -430,7 +430,7 @@
         },
         "food": {
           "name": "Food name",
-          "description": "The food's name in Tandoor, or its plural. A food Tandoor doesn't have yet is made. Give this or the food's id."
+          "description": "The food's name in Tandoor, or its plural. It must be a food Tandoor has already. Give this or the food's id."
         },
         "amount": {
           "name": "Amount",

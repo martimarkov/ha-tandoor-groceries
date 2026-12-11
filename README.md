@@ -47,7 +47,8 @@ Tandoor's Pantry already holds, and (later) builds a supermarket basket from it.
   remembers it. `tandoor_groceries.set_on_hand` marks or clears on hand for a
   food by id or name; clearing it is "Need it again".
 - The action `tandoor_groceries.book_in` adds one Pantry entry: a food (id or
-  name), an amount, a unit Tandoor has (default: the count unit), one of your
+  name; a name Tandoor doesn't have is refused, so a typo can't make a new
+  food), an amount, a unit Tandoor has (default: the count unit), one of your
   household's places (default: the one in the options), a use-by date and a
   note. With a note it adds nothing if the food already has an entry with that
   note, so a delivery can be booked in twice safely; it answers whether it

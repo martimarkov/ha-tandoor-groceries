@@ -157,17 +157,19 @@ async def test_book_in_by_name_finds_the_food_without_renaming_it(
     assert tandoor.renamed_foods == []
 
 
-async def test_book_in_a_food_tandoor_does_not_have_yet(
+async def test_book_in_refuses_a_food_tandoor_does_not_have(
     hass: HomeAssistant, tandoor: FakeTandoor, config_entry: MockConfigEntry
 ) -> None:
+    """A typo mustn't make a new food in Tandoor (answer 28): the name must be one it has."""
     await set_up(hass, config_entry)
 
-    result = await book_in(hass, food="zz-dragon fruit", amount=2, location="3", note="n1")
+    with pytest.raises(ServiceValidationError) as raised:
+        await book_in(hass, food="zz-dragon fruit", amount=2, location="3", note="n1")
 
-    (body,) = posts(tandoor)
-    assert body["food"] == {"name": "zz-dragon fruit"}  # Tandoor finds or makes it by name
-    assert result["created"] is True
-    assert [f["name"] for f in tandoor.created_foods] == ["zz-dragon fruit"]
+    assert raised.value.translation_key == "food_not_found"
+    assert raised.value.translation_placeholders == {"food": "zz-dragon fruit"}
+    assert posts(tandoor) == []
+    assert tandoor.created_foods == []
 
 
 async def test_the_place_must_be_ours(
