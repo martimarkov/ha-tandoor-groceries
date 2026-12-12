@@ -348,6 +348,27 @@
     },
     "retailer_login_not_checked": {
       "message": "The gateway hasn't checked the {shop} login yet. Try again in a minute, or use one of: {shops}."
+    },
+    "no_basket": {
+      "message": "There is no basket to change yet. Build one first."
+    },
+    "basket_outdated": {
+      "message": "This basket was built by an older version of Tandoor Groceries, so it can't be changed. Build it again."
+    },
+    "food_not_in_basket": {
+      "message": "Food {food_id} has no line in the basket that this changes. Build the basket again if the shopping list has changed."
+    },
+    "food_on_several_lines": {
+      "message": "{food} is on more than one line of the basket. Say which line with its product id."
+    },
+    "no_unit_mismatch": {
+      "message": "{food} has no line in units the Pantry doesn't match, so there is nothing to decide."
+    },
+    "product_not_available": {
+      "message": "{shop} has no product \"{product}\" in stock with a price."
+    },
+    "change_failed": {
+      "message": "Changing the basket failed: {error}"
     }
   },
   "issues": {

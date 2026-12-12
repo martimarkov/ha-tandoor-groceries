@@ -19,21 +19,48 @@ pack choice (a food's own choice wins), and asks the gateway for prices (builder
 is ever prepared, filled or booked here: that is C3. One build runs at a time; a second is
 refused with an error.
 
+**The card's actions** (C2, PLAN.md 5.2 and 5.3) change the last basket, each naming a food:
+
+- ``async_choose_product``: one of its line's other products, or any product id the gateway
+  can look up at the basket's shop; remembered for the food, confirmed;
+- ``async_confirm_line``: the line's product remembered as confirmed, for each of its foods;
+- ``async_forget_product``: the remembered product forgotten, and the food searched again;
+- ``async_set_line_quantity``: the line's number of packs, in this basket only;
+- ``async_resolve_unit_mismatch``: a "check units" food bought anyway (looked up or searched
+  now) or left out as have enough;
+- ``async_drop_line`` ("Just this week"): the food left out of this basket; Tandoor is
+  untouched;
+- ``async_set_search_words``: the food's search words saved (empty clears them), its
+  remembered product forgotten, and the food searched again with them;
+- ``async_food_on_hand``: "We have it" (writer.py) went through, so the food is left out.
+
+A search here asks ``search_batch`` for that one food, scored and counted as in a build. Each
+change puts the basket together again (builder.py ``Proposal.changed``: the totals, the counts
+and the fingerprint follow), sets ``review`` or ``ready`` (a failed build's status stays), saves
+and tells the listeners. Changes are made one at a time, never during a build: one asked for
+meanwhile is refused. "We have it" during a build applies to the basket shown and to the one
+being built. A new build starts without any of the card's decisions; what was remembered stays.
+A basket saved by version 0.1 can't be changed: build it again.
+
 All of it is saved in ``.storage/tandoor_groceries.<entry id>.basket``, so the basket and the
-choices outlive a restart.
+choices outlive a restart. Its version is 1.2: 1.1 (0.1) kept no shopping lines, sourcing or
+decisions, and ``migrate`` reads it as a basket that can be shown but not changed. 0.1 reads
+1.2 as it is, so going back a version keeps working.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
 from enum import StrEnum
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -49,18 +76,38 @@ from ..gateway.api import (
     GatewayTimeout,
     GatewayUpstreamError,
 )
-from ..gateway.models import Slot
+from ..gateway.models import Product, Slot
 from ..shopping.merge import ShoppingLine
-from .builder import Proposal, async_build_proposal
+from ..tandoor.models import Food
+from .builder import (
+    Proposal,
+    ProposalLine,
+    Sourcing,
+    UnitDecision,
+    async_build_proposal,
+    async_source,
+    available,
+)
 from .matching import Flag, PackChoice
-from .memory import Remembered
+from .memory import ProductMemory, Remembered, RememberedProduct, search_text
 
 STORAGE_VERSION = 1
+STORAGE_MINOR_VERSION = 2
 
 # Translation keys of the errors raised here (strings.json "exceptions").
 BUILD_RUNNING = "build_running"
 BUILD_FAILED = "build_failed"
 SLOT_NOT_AVAILABLE = "slot_not_available"
+NO_BASKET = "no_basket"
+BASKET_OUTDATED = "basket_outdated"
+FOOD_NOT_IN_BASKET = "food_not_in_basket"
+FOOD_ON_SEVERAL_LINES = "food_on_several_lines"
+NO_UNIT_MISMATCH = "no_unit_mismatch"
+PRODUCT_NOT_AVAILABLE = "product_not_available"
+CHANGE_FAILED = "change_failed"
+
+MAX_LINE_QUANTITY = 20
+"""The most packs a line can be set to on the card."""
 
 # The shops' names in errors, when the gateway's health hasn't given one.
 LABELS = {"fake": "Fake shop", "tesco": "Tesco", "sainsburys": "Sainsbury's", "ocado": "Ocado"}
@@ -69,6 +116,36 @@ LABELS = {"fake": "Fake shop", "tesco": "Tesco", "sainsburys": "Sainsbury's", "o
 def storage_key(entry_id: str) -> str:
     """The storage key for a config entry's basket."""
     return f"{DOMAIN}.{entry_id}.basket"
+
+
+def basket_signal(entry_id: str) -> str:
+    """The dispatcher signal sent after every change to a config entry's basket."""
+    return f"{DOMAIN}_basket_changed_{entry_id}"
+
+
+def migrate(major: int, minor: int, data: Any) -> Any:
+    """Read an older basket store: 1.1 (version 0.1) becomes 1.2.
+
+    1.1 kept no shopping lines, sourcing or decisions, so its basket is marked as one that
+    can be shown but not changed (``Proposal.editable``). Anything newer is read as it is.
+    """
+    if major == 1 and minor < 2 and isinstance(data, dict):
+        proposal = data.get("proposal")
+        if isinstance(proposal, dict):
+            data = {
+                **data,
+                "proposal": {"shopping": None, "sourcing": [], "decisions": {}, **proposal},
+            }
+    return data
+
+
+class _BasketStore(Store[dict[str, Any]]):
+    """The basket's store, which reads older versions (``migrate``)."""
+
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return migrate(old_major_version, old_minor_version, old_data)
 
 
 class Status(StrEnum):
@@ -230,7 +307,7 @@ class BasketRunner:
         hass: HomeAssistant,
         entry_id: str,
         client: GatewayClient,
-        memory: Remembered,
+        memory: ProductMemory,
         *,
         default_retailer: str,
         pack_choice: PackChoice,
@@ -247,7 +324,10 @@ class BasketRunner:
         gateway refuses its token, to ask for the new one.
         """
         self._hass = hass
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, storage_key(entry_id))
+        self._entry_id = entry_id
+        self._store: Store[dict[str, Any]] = _BasketStore(
+            hass, STORAGE_VERSION, storage_key(entry_id), minor_version=STORAGE_MINOR_VERSION
+        )
         self._client = client
         self._memory = memory
         self._default_retailer = default_retailer
@@ -257,6 +337,10 @@ class BasketRunner:
         self._label = label
         self._refused = refused
         self._lock = asyncio.Lock()
+        """Held by a build or a change, so they run one at a time."""
+        self._building = False
+        self._on_hand_meanwhile: set[int] = set()
+        """Foods "We have it" was used on during the build running."""
         self._listeners: list[Callable[[], None]] = []
 
         self.retailer = default_retailer
@@ -279,8 +363,8 @@ class BasketRunner:
 
     @property
     def building(self) -> bool:
-        """Whether a build is running."""
-        return self._lock.locked()
+        """Whether a build is running (or waiting for a change to the basket to finish)."""
+        return self._building
 
     def shop(self, retailer: str | None = None) -> str:
         """A shop's name, for errors."""
@@ -302,6 +386,7 @@ class BasketRunner:
     def _changed(self) -> None:
         for listener in list(self._listeners):
             listener()
+        async_dispatcher_send(self._hass, basket_signal(self._entry_id))
 
     async def async_load(self) -> None:
         """Read the saved basket and choices. Anything that can't be read is left out."""
@@ -419,65 +504,418 @@ class BasketRunner:
         self, *, retailer: str | None = None, slot_id: str | None = None
     ) -> Proposal:
         """Build the basket (for this shop and slot, which become the chosen ones)."""
-        if self._lock.locked():
+        if self._building:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key=BUILD_RUNNING)
-        async with self._lock:
-            before = (self.status, self.error)
-            self.status, self.error = Status.BUILDING, None
-            self._changed()
-            try:
-                if retailer is not None and retailer != self.retailer:
-                    self.retailer, self.slot, self.slots = retailer, None, ()
-                await self.async_refresh_slots()
-                if slot_id is not None:
-                    await self.async_set_slot(slot_id)
-                if (problem := await self._read_tandoor()) is not None:
-                    raise _Failed(problem)
-                proposal = await async_build_proposal(
-                    self._client,
-                    self._memory,
-                    self.retailer,
-                    list(self._lines()),
-                    slot_id=self.slot.slot_id if self.slot else None,
-                    pack_choice=self._pack_choice,
-                )
-            except ServiceValidationError:
-                self.status, self.error = before
-                await self._save()
-                self._changed()
-                raise
-            except (GatewayError, _Failed) as err:
-                if isinstance(err, GatewayAuthError):
-                    self._refused()
-                if isinstance(err, GatewayError):
-                    message = plain_error(err, self.shop())
-                else:
-                    message = str(err)
-                await self._failed(message)
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key=BUILD_FAILED,
-                    translation_placeholders={"error": message},
-                ) from err
-            except Exception as err:
-                await self._failed(f"Unexpected error: {err!r}")
-                raise
-            self.proposal = proposal
-            self.built_at = dt_util.now()
-            self.slot_label = self.slot.label if self.slot else None
-            self.status, self.error = review_status(proposal), None
+        self._building = True
+        self._on_hand_meanwhile.clear()
+        try:
+            async with self._lock:  # a change to the basket being made finishes first
+                return await self._build(retailer, slot_id)
+        finally:
+            self._building = False
+            self._on_hand_meanwhile.clear()
+
+    async def _build(self, retailer: str | None, slot_id: str | None) -> Proposal:
+        before = (self.status, self.error)
+        self.status, self.error = Status.BUILDING, None
+        self._changed()
+        try:
+            if retailer is not None and retailer != self.retailer:
+                self.retailer, self.slot, self.slots = retailer, None, ()
+            await self.async_refresh_slots()
+            if slot_id is not None:
+                await self.async_set_slot(slot_id)
+            if (problem := await self._read_tandoor()) is not None:
+                raise _Failed(problem)
+            proposal = await async_build_proposal(
+                self._client,
+                self._memory,
+                self.retailer,
+                list(self._lines()),
+                slot_id=self.slot.slot_id if self.slot else None,
+                pack_choice=self._pack_choice,
+            )
+        except ServiceValidationError:
+            self.status, self.error = before
             await self._save()
             self._changed()
-            LOGGER.debug(
-                "Built a basket at %s: %d lines, £%s, %s",
-                self.retailer,
-                len(proposal.lines),
-                proposal.total,
-                proposal.short_fingerprint,
-            )
-            return proposal
+            raise
+        except (GatewayError, _Failed) as err:
+            if isinstance(err, GatewayAuthError):
+                self._refused()
+            if isinstance(err, GatewayError):
+                message = plain_error(err, self.shop())
+            else:
+                message = str(err)
+            await self._failed(message)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=BUILD_FAILED,
+                translation_placeholders={"error": message},
+            ) from err
+        except Exception as err:
+            await self._failed(f"Unexpected error: {err!r}")
+            raise
+        if self._on_hand_meanwhile:
+            decisions = proposal.decisions
+            on_hand = decisions.on_hand | (self._on_hand_meanwhile & set(proposal.foods()))
+            proposal = proposal.changed(decisions=replace(decisions, on_hand=on_hand))
+        # The new basket is shown from here, so "We have it" from now on changes it directly.
+        self.proposal = proposal
+        self.built_at = dt_util.now()
+        self.slot_label = self.slot.label if self.slot else None
+        self.status, self.error = review_status(proposal), None
+        await self._save()
+        self._changed()
+        LOGGER.debug(
+            "Built a basket at %s: %d lines, £%s, %s",
+            self.retailer,
+            len(proposal.lines),
+            proposal.total,
+            proposal.short_fingerprint,
+        )
+        return proposal
 
     async def _failed(self, message: str) -> None:
         self.status, self.error = Status.FAILED, message
         await self._save()
         self._changed()
+
+    # -- changing the basket (the card's actions) ---------------------------------------------
+
+    async def async_choose_product(self, food_id: int, product_uid: str) -> None:
+        """Use this product for the food now, and remember it for the food, confirmed.
+
+        One of its line's other products, or any product id the gateway can look up at the
+        basket's shop (refused when it is gone, out of stock or has no price).
+        """
+        async with self._changing() as proposal:
+            _wanted_food(proposal, food_id)
+            product = _known_product(proposal, food_id, product_uid)
+            if product is None:
+                try:
+                    looked_up = await self._client.lookup(proposal.retailer, [product_uid])
+                except GatewayError as err:
+                    raise self._change_failed(err, proposal.retailer) from err
+                product = available(looked_up.get(product_uid))
+                if product is None:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key=PRODUCT_NOT_AVAILABLE,
+                        translation_placeholders={
+                            "product": product_uid,
+                            "shop": self.shop(proposal.retailer),
+                        },
+                    )
+            fixed = await self._remember(proposal.retailer, food_id, product)
+            LOGGER.debug("Basket: food %s now buys %s", food_id, product.product_uid)
+            await self._apply(lambda p: _using(p, {food_id: (product, fixed)}))
+
+    async def async_confirm_line(self, food_id: int, product_uid: str | None = None) -> None:
+        """Remember the product of the line holding the food as confirmed, for all its foods.
+
+        ``product_uid`` says which line when the food is on more than one.
+        """
+        async with self._changing() as proposal:
+            line = _line(proposal, food_id, product_uid)
+            using: dict[int, tuple[Product, int | None]] = {}
+            for each in line.food_ids:
+                fixed = await self._remember(proposal.retailer, each, line.product)
+                using[each] = (line.product, fixed)
+            LOGGER.debug("Basket: %s confirmed for foods %s", line.product_uid, line.food_ids)
+            await self._apply(lambda p: _using(p, using))
+
+    async def async_forget_product(self, food_id: int) -> None:
+        """Forget the food's remembered product at the basket's shop, and search for it again."""
+        async with self._changing() as proposal:
+            food = _wanted_food(proposal, food_id)
+            sourcing = await self._search(proposal, food, _Forgetting(self._memory, food_id))
+            await self._memory.forget(proposal.retailer, food_id)
+            LOGGER.debug("Basket: food %s forgotten and searched again", food_id)
+            await self._apply(lambda p: _searched(p, sourcing))
+
+    async def async_set_line_quantity(
+        self, food_id: int, quantity: int, product_uid: str | None = None
+    ) -> None:
+        """Buy this many packs on the line holding the food, in this basket only."""
+        if not 1 <= quantity <= MAX_LINE_QUANTITY:
+            raise ValueError(f"A line holds 1 to {MAX_LINE_QUANTITY} packs, not {quantity}")
+        async with self._changing() as proposal:
+            line = _line(proposal, food_id, product_uid)
+            LOGGER.debug("Basket: %d of %s", quantity, line.product_uid)
+
+            def change(p: Proposal) -> Proposal:
+                quantities = {**p.decisions.quantities, line.key: quantity}
+                return p.changed(decisions=replace(p.decisions, quantities=quantities))
+
+            await self._apply(change)
+
+    async def async_resolve_unit_mismatch(self, food_id: int, decision: UnitDecision) -> None:
+        """Decide a "check units" food: buy its whole need anyway, or have enough (left out).
+
+        Bought anyway, a food not priced yet is looked up or searched for now.
+        """
+        async with self._changing() as proposal:
+            food = proposal.foods().get(food_id)
+            if food is None:
+                raise _not_in_basket(food_id)
+            if not any(
+                line.food.id == food_id and line.check_units and not line.checked
+                for line in proposal.shopping or ()
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key=NO_UNIT_MISMATCH,
+                    translation_placeholders={"food": food.name},
+                )
+            sourcing: Sourcing | None = None
+            if decision == "buy_anyway" and food_id not in proposal.sourcing:
+                sourcing = await self._search(proposal, food, self._memory)
+            LOGGER.debug("Basket: food %s, %s", food_id, decision)
+
+            def change(p: Proposal) -> Proposal:
+                units = {**p.decisions.units, food_id: decision}
+                found = {**p.sourcing, food_id: sourcing} if sourcing is not None else None
+                return p.changed(sourcing=found, decisions=replace(p.decisions, units=units))
+
+            await self._apply(change)
+
+    async def async_drop_line(self, food_id: int) -> None:
+        """"Just this week": leave the food out of this basket. Tandoor is untouched."""
+        async with self._changing() as proposal:
+            if food_id not in _droppable(proposal):
+                raise _not_in_basket(food_id)
+            LOGGER.debug("Basket: food %s left out this week", food_id)
+            await self._apply(
+                lambda p: p.changed(
+                    decisions=replace(p.decisions, this_week=p.decisions.this_week | {food_id})
+                )
+            )
+
+    async def async_set_search_words(self, food_id: int, words: str | None) -> None:
+        """Save the food's search words (empty clears them), forget its remembered product at
+        the basket's shop, and search for it again with them (or its name)."""
+        async with self._changing() as proposal:
+            food = _wanted_food(proposal, food_id)
+            text = search_text(words)
+            sourcing = await self._search(
+                proposal, food, _Forgetting(self._memory, food_id, words={food_id: text})
+            )
+            await self._memory.async_set_search_words(food_id, text)
+            await self._memory.forget(proposal.retailer, food_id)
+            LOGGER.debug("Basket: food %s searched for as %r", food_id, sourcing.query)
+            await self._apply(lambda p: _searched(p, sourcing))
+
+    async def async_food_on_hand(self, food_id: int) -> None:
+        """"We have it" went through (writer.py): leave the food out, as on hand.
+
+        Nothing to do when the basket doesn't list the food or can't be changed. During a build
+        the basket shown changes now, and the one being built when it is done.
+        """
+        if self._building:
+            self._on_hand_meanwhile.add(food_id)
+        proposal = self.proposal
+        if (
+            proposal is None
+            or not proposal.editable
+            or food_id in proposal.decisions.on_hand
+            or food_id not in proposal.foods()
+        ):
+            return
+        LOGGER.debug("Basket: food %s is on hand", food_id)
+        await self._apply(
+            lambda p: p.changed(
+                decisions=replace(p.decisions, on_hand=p.decisions.on_hand | {food_id})
+            )
+        )
+
+    def _editable(self) -> Proposal:
+        """The basket the card's actions change: refused during a build, or if it can't be."""
+        if self._building:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key=BUILD_RUNNING)
+        if self.proposal is None:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key=NO_BASKET)
+        if not self.proposal.editable:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=BASKET_OUTDATED
+            )
+        return self.proposal
+
+    @asynccontextmanager
+    async def _changing(self) -> AsyncIterator[Proposal]:
+        """One change at a time, never during a build; yields the basket to change."""
+        self._editable()  # refused at once, rather than after a build
+        async with self._lock:
+            yield self._editable()
+
+    async def _apply(self, change: Callable[[Proposal], Proposal]) -> None:
+        """Change the basket now: put it together again, follow its status, save, tell."""
+        proposal = self.proposal
+        if proposal is None or not proposal.editable:
+            return
+        self.proposal = change(proposal)
+        if self.status in (Status.REVIEW, Status.READY):
+            self.status = review_status(self.proposal)
+        await self._save()
+        self._changed()
+
+    async def _remember(self, retailer: str, food_id: int, product: Product) -> int | None:
+        """Remember the product for the food, confirmed; return its fixed number of packs.
+
+        A record for the same product keeps its quantity rule; any record's Pantry place and
+        search hint are kept.
+        """
+        old = self._memory.get(retailer, food_id)
+        same = old is not None and old.product_uid == product.product_uid
+        quantity = old.quantity if old is not None and same else "auto"
+        await self._memory.remember(
+            retailer,
+            food_id,
+            RememberedProduct.from_product(
+                product,
+                confirmed=True,
+                quantity=quantity,
+                location_id=old.location_id if old is not None else None,
+                hint=old.hint if old is not None else None,
+            ),
+        )
+        return quantity if isinstance(quantity, int) else None
+
+    async def _search(self, proposal: Proposal, food: Food, memory: Remembered) -> Sourcing:
+        """Look up or search for one food at the basket's shop, as a build would."""
+        try:
+            found = await async_source(
+                self._client, memory, proposal.retailer, [food], pack_choice=self._pack_choice
+            )
+        except GatewayError as err:
+            raise self._change_failed(err, proposal.retailer) from err
+        return found[food.id]
+
+    def _change_failed(self, err: GatewayError, retailer: str) -> HomeAssistantError:
+        if isinstance(err, GatewayAuthError):
+            self._refused()
+        LOGGER.debug("Changing the basket failed: %s", err)
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=CHANGE_FAILED,
+            translation_placeholders={"error": plain_error(err, self.shop(retailer))},
+        )
+
+
+class _Forgetting:
+    """The memory as it is about to be: one food's product forgotten, maybe with new words.
+
+    The search is made with it before the memory changes, so a failed search changes nothing.
+    """
+
+    def __init__(
+        self, memory: Remembered, food_id: int, *, words: Mapping[int, str | None] | None = None
+    ) -> None:
+        self._memory = memory
+        self._food_id = food_id
+        self._words = words or {}
+
+    def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
+        return None if food_id == self._food_id else self._memory.get(retailer, food_id)
+
+    def pack_choice(self, food_id: int) -> PackChoice | None:
+        return self._memory.pack_choice(food_id)
+
+    def search_words(self, food_id: int) -> str | None:
+        if food_id in self._words:
+            return self._words[food_id]
+        return self._memory.search_words(food_id)
+
+
+def _not_in_basket(food_id: int) -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=FOOD_NOT_IN_BASKET,
+        translation_placeholders={"food_id": str(food_id)},
+    )
+
+
+def _wanted_food(proposal: Proposal, food_id: int) -> Food:
+    """The food, if the basket buys it or didn't find it."""
+    for line in proposal.lines:
+        for shopping in line.lines:
+            if shopping.food.id == food_id:
+                return shopping.food
+    for item in proposal.unmatched:
+        if item.line.food.id == food_id:
+            return item.line.food
+    raise _not_in_basket(food_id)
+
+
+def _droppable(proposal: Proposal) -> set[int]:
+    """The foods "Just this week" can leave out: bought, not found, or still to decide."""
+    return {
+        *(food_id for line in proposal.lines for food_id in line.food_ids),
+        *(item.line.food.id for item in proposal.unmatched),
+        *(
+            item.line.food.id
+            for item in proposal.left_out
+            if item.reason in ("check_units", "have_enough", "this_week")
+        ),
+    }
+
+
+def _line(proposal: Proposal, food_id: int, product_uid: str | None) -> ProposalLine:
+    """The line holding the food (with this product, if given)."""
+    lines = [
+        line
+        for line in proposal.lines
+        if food_id in line.food_ids and product_uid in (None, line.product_uid)
+    ]
+    if not lines:
+        raise _not_in_basket(food_id)
+    if len(lines) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key=FOOD_ON_SEVERAL_LINES,
+            translation_placeholders={"food": proposal.foods()[food_id].name},
+        )
+    return lines[0]
+
+
+def _known_product(proposal: Proposal, food_id: int, product_uid: str) -> Product | None:
+    """The product, if the basket already has it: on the food's lines or among their choices."""
+    for line in proposal.lines:
+        if food_id not in line.food_ids:
+            continue
+        if line.product_uid == product_uid:
+            return line.product
+        for other in line.alternatives:
+            if other.product.product_uid == product_uid:
+                return other.product
+    sourcing = proposal.sourcing.get(food_id)
+    for candidate in sourcing.candidates if sourcing is not None else ():
+        if candidate.product_uid == product_uid and candidate.price is not None and (
+            candidate.in_stock is not False
+        ):
+            return candidate
+    return None
+
+
+def _using(proposal: Proposal, using: Mapping[int, tuple[Product, int | None]]) -> Proposal:
+    """Each food uses its product as is from now on, confirmed in this basket too."""
+    sourcing = dict(proposal.sourcing)
+    for food_id, (product, fixed) in using.items():
+        old = sourcing.get(food_id) or Sourcing(food_id, product.name)
+        sourcing[food_id] = old.using(product, fixed=fixed)
+    confirmed = {
+        **proposal.decisions.confirmed,
+        **{food_id: product.product_uid for food_id, (product, _) in using.items()},
+    }
+    return proposal.changed(
+        sourcing=sourcing, decisions=replace(proposal.decisions, confirmed=confirmed)
+    )
+
+
+def _searched(proposal: Proposal, found: Sourcing) -> Proposal:
+    """The food sourced anew (searched again): nothing about it is confirmed any more."""
+    confirmed = {k: v for k, v in proposal.decisions.confirmed.items() if k != found.food_id}
+    return proposal.changed(
+        sourcing={**proposal.sourcing, found.food_id: found},
+        decisions=replace(proposal.decisions, confirmed=confirmed),
+    )

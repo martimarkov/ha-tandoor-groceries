@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator, Callable, Iterable
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -13,13 +14,20 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.tandoor_groceries.basket.builder import (
+    Decisions,
     Proposal,
+    Sourcing,
     async_build_proposal,
+    async_source,
 )
 from custom_components.tandoor_groceries.basket.matching import Flag, PackChoice
 from custom_components.tandoor_groceries.basket.memory import ProductMemory, RememberedProduct
 from custom_components.tandoor_groceries.gateway.api import GatewayClient, GatewayUpstreamError
-from custom_components.tandoor_groceries.gateway.models import PrepareResult, Product
+from custom_components.tandoor_groceries.gateway.models import (
+    PrepareResult,
+    Product,
+    QueryError,
+)
 from custom_components.tandoor_groceries.shopping.merge import ShoppingLine
 from custom_components.tandoor_groceries.tandoor.models import Food
 
@@ -434,6 +442,199 @@ async def test_merged_lines_with_a_fixed_rule_add_up(
     assert eggs.flags == {Flag.NEW}
 
 
+# -- changing a basket (the card's actions, runner.py) ------------------------------------------
+
+
+async def test_put_together_again_it_is_the_same_basket(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = Memory({("fake", EGGS.id): remembered("fake-eggs-6", quantity=2)})
+    proposal = await build(
+        gw,
+        [line(ONION, 3), line(MINCE, 250, "g"), line(BEEF_MINCE, 200, "g"), line(EGGS, 6),
+         line(UNICORN, 1), line(CHEDDAR, 1, check_units=True), line(GARLIC, 2, have=3)],
+        memory,
+    )
+    gateway.requests.clear()
+
+    again = proposal.changed()
+
+    assert again == proposal
+    assert gateway.requests == []  # the gateway isn't asked
+
+
+async def test_a_food_left_out_this_week_or_on_hand(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    # 650 g of mince for two foods: two 500 g packs on one line.
+    proposal = await build(gw, [line(MINCE, 250, "g"), line(BEEF_MINCE, 400, "g"), line(EGGS, 6)])
+    merged, eggs = proposal.lines
+    assert (merged.food_ids, merged.qty) == ((MINCE.id, BEEF_MINCE.id), 2)
+
+    week = proposal.changed(decisions=Decisions(this_week=frozenset({BEEF_MINCE.id})))
+
+    # The shared line is counted again for the food left on it.
+    assert [(x.product_uid, x.food_ids, x.qty) for x in week.lines] == [
+        ("fake-mince-500g", (MINCE.id,), 1), (eggs.product_uid, (EGGS.id,), eggs.qty),
+    ]
+    assert [(x.line.food, x.reason) for x in week.left_out] == [(BEEF_MINCE, "this_week")]
+    assert week.total == proposal.total - Decimal("3.99")
+    assert week.fingerprint != proposal.fingerprint
+
+    on_hand = week.changed(decisions=replace(week.decisions, on_hand=frozenset({EGGS.id})))
+    assert [(x.line.food, x.reason) for x in on_hand.left_out] == [
+        (BEEF_MINCE, "this_week"), (EGGS, "on_hand"),
+    ]
+    assert on_hand.total == Decimal("3.99")
+
+
+async def test_ticked_and_covered_lines_keep_their_reason(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    ticked, covered = line(MILK, 1, "l", checked=True), line(ONION, 3, have=4)
+    proposal = await build(gw, [ticked, covered])
+    decided = Decisions(on_hand=frozenset({MILK.id}), this_week=frozenset({ONION.id}))
+
+    assert [(x.line, x.reason) for x in proposal.changed(decisions=decided).left_out] == [
+        (ticked, "ticked"), (covered, "covered"),
+    ]
+
+
+async def test_check_units_decisions(gateway: FakeGateway, gw: GatewayClient) -> None:
+    flour = line(FLOUR, 2000, "g", check_units=True)
+    proposal = await build(gw, [line(MINCE, 250, "g"), flour])
+    assert proposal.to_check == 1  # the flour, not decided yet
+
+    enough = proposal.changed(decisions=Decisions(units={FLOUR.id: "have_enough"}))
+    assert [(x.line, x.reason) for x in enough.left_out] == [(flour, "have_enough")]
+    assert (enough.to_check, enough.needs_review) == (0, False)
+    assert enough.fingerprint == proposal.fingerprint  # nothing bought changed
+
+    # Bought anyway, the food needs its product: the runner sources it, one food at a time.
+    gateway.requests.clear()
+    found = await async_source(gw, Memory(), "fake", [FLOUR])
+    assert gateway.calls("/v1/search-batch") == [
+        {"provider": "fake", "queries": ["flour"], "limit": 5}
+    ]
+    anyway = proposal.changed(
+        sourcing={**proposal.sourcing, **found}, decisions=Decisions(units={FLOUR.id: "buy_anyway"})
+    )
+    built = await build(gw, [line(MINCE, 250, "g"), flour], buy_anyway={FLOUR.id})
+    assert anyway.lines == built.lines
+    assert anyway.fingerprint == built.fingerprint
+    assert anyway.left_out == ()
+
+
+async def test_a_number_of_packs_set_on_the_card(gateway: FakeGateway, gw: GatewayClient) -> None:
+    # A cup can't be counted against a bag: 1 bag, to check.
+    proposal = await build(gw, [line(FLOUR, 1, "cup"), line(MINCE, 250, "g"),
+                                line(BEEF_MINCE, 200, "g")])
+    bag, mince = proposal.lines
+    assert (bag.qty, bag.flags) == (1, {Flag.NEW, Flag.CHECK_QUANTITY})
+    assert proposal.needs_review
+
+    three = proposal.changed(decisions=Decisions(quantities={bag.key: 3}))
+
+    assert (three.lines[0].qty, three.lines[0].flags) == (3, {Flag.NEW})
+    assert three.quantity_set(three.lines[0]) and not three.quantity_set(three.lines[1])
+    assert three.total == proposal.total + 2 * bag.unit_price
+    assert three.fingerprint != proposal.fingerprint
+    assert not three.needs_review
+
+    # It holds for the line's product and foods: a merged line that loses one is counted again.
+    four = proposal.changed(decisions=Decisions(quantities={mince.key: 4}))
+    assert four.lines[1].qty == 4
+    week = four.changed(decisions=replace(four.decisions, this_week=frozenset({BEEF_MINCE.id})))
+    assert (week.lines[1].food_ids, week.lines[1].qty) == ((MINCE.id,), 1)
+    assert not week.quantity_set(week.lines[1])
+
+
+async def test_a_confirmed_line(gateway: FakeGateway, gw: GatewayClient) -> None:
+    gateway.products["fake-olive-oil-500ml"]["in_stock"] = False  # only the 1 L bottle is left
+    proposal = await build(gw, [line(OLIVE_OIL, 1, "l")])
+    (oil,) = proposal.lines
+    assert oil.flags == {Flag.NEW, Flag.STOCK_UNKNOWN}
+    assert not proposal.is_confirmed(oil)
+
+    confirmed = proposal.changed(
+        sourcing={OLIVE_OIL.id: proposal.sourcing[OLIVE_OIL.id].using(oil.product)},
+        decisions=Decisions(confirmed={OLIVE_OIL.id: oil.product_uid}),
+    )
+
+    (oil,) = confirmed.lines
+    assert (oil.flags, oil.source) == (frozenset(), "memory")
+    assert confirmed.is_confirmed(oil)
+    assert not confirmed.needs_review
+    assert confirmed.fingerprint == proposal.fingerprint  # the same product, packs and price
+
+
+async def test_another_product_for_one_food_of_a_merged_line(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(gw, [line(MINCE, 250, "g"), line(BEEF_MINCE, 400, "g")])
+    (merged,) = proposal.lines
+    assert [x.product.product_uid for x in merged.alternatives] == ["fake-mince-750g"]
+    bigger = merged.alternatives[0].product
+
+    sourcing = dict(proposal.sourcing)
+    sourcing[BEEF_MINCE.id] = sourcing[BEEF_MINCE.id].using(bigger)
+    changed = proposal.changed(sourcing=sourcing)
+
+    # Products used as is come first; the 500 g line is counted again for the mince alone.
+    assert [(x.product_uid, x.food_ids, x.qty, x.source) for x in changed.lines] == [
+        ("fake-mince-750g", (BEEF_MINCE.id,), 1, "memory"),
+        ("fake-mince-500g", (MINCE.id,), 1, "search"),
+    ]
+    assert changed.lines[0].alternatives[0].product.product_uid == "fake-mince-500g"
+    assert changed.total == Decimal("9.49")
+
+
+def test_decisions_and_sourcing_round_trip() -> None:
+    decisions = Decisions(
+        units={40: "buy_anyway", 51: "have_enough"},
+        this_week=frozenset({8}),
+        on_hand=frozenset({12}),
+        quantities={("fake-mince-500g", frozenset({12, 13})): 3},
+        confirmed={13: "fake-mince-500g"},
+    )
+    sourcing = Sourcing(
+        99,
+        "unicorn",
+        PackChoice.LEAST_LEFT_OVER,
+        error=QueryError(502, "upstream_error", "waf", "Blocked"),
+        usual_unavailable=True,
+    )
+    eggs = Sourcing(70, "eggs", product=PRODUCTS["fake-eggs-6"], fixed=2, confirmed=True,
+                    candidates=(PRODUCTS["fake-eggs-12"],))
+
+    assert Decisions.from_dict(json.loads(json.dumps(decisions.as_dict()))) == decisions
+    for each in (sourcing, eggs):
+        assert Sourcing.from_dict(json.loads(json.dumps(each.as_dict()))) == each
+    assert Decisions.from_dict({}) == Decisions()
+    with pytest.raises(ValueError):
+        Decisions.from_dict({"units": {"40": "maybe"}})
+    with pytest.raises(ValueError):
+        Decisions.from_dict({"quantities": [{"product_uid": "x", "food_ids": [1], "qty": 0}]})
+    with pytest.raises(ValueError):
+        Sourcing.from_dict({**eggs.as_dict(), "fixed": 100})
+
+
+async def test_a_basket_saved_by_version_0_1_reads_but_cant_be_changed(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    saved = (await build(gw, [line(ONION, 3), line(UNICORN, 1)])).as_dict()
+    for key in ("shopping", "sourcing", "decisions"):
+        del saved[key]
+
+    old = Proposal.from_dict(saved)
+
+    assert not old.editable
+    assert old.foods() == {ONION.id: ONION, UNICORN.id: UNICORN}
+    assert [x.alternatives for x in old.lines] == [()]
+    with pytest.raises(ValueError):
+        old.changed()
+
+
 # -- the pack choice (answer 35 and its follow-up) ---------------------------------------------
 
 
@@ -612,7 +813,16 @@ async def test_a_proposal_saved_as_json_and_read_back(
         assert after.flags == before.flags
         assert after.pack_choice is PackChoice.LEAST_LEFT_OVER
         assert after.food_names == before.food_names
-        assert after.alternatives == ()  # not kept
+        assert after.alternatives == before.alternatives  # from the sourcing kept with it
+    assert any(x.alternatives for x in again.lines)
+    # What it was built from is kept, so the card's actions can change it after a restart.
+    assert again.editable
+    assert again.sourcing == proposal.sourcing
+    assert again.decisions == proposal.decisions
+    assert [(x.food, x.need, x.unit) for x in again.shopping] == [
+        (x.food, x.need, x.unit) for x in proposal.shopping
+    ]
+    assert again.changed().fingerprint == proposal.fingerprint
     eggs = next(x for x in again.lines if x.product_uid == "fake-eggs-6")
     assert eggs.source == "memory"
     assert eggs.product.in_stock is None

@@ -6,7 +6,7 @@ everything else.
 
 - **Left out, and listed:** ticked lines; covered lines ("have enough": the Pantry holds all
   of it); "check units" lines, unless their food is in ``buy_anyway`` (then the whole need is
-  bought, the Pantry ignored).
+  bought, the Pantry ignored). Decisions made on the card leave out more (below).
 - **Remembered foods** are re-priced by product id. A product that is gone, out of stock or
   without a price is searched for instead, flagged "usual product unavailable". A fixed
   quantity rule wins over the pack count.
@@ -24,11 +24,34 @@ The result is a ``Proposal``. Its ``fingerprint`` is a SHA-256 over the retailer
 every line's foods, product, quantity and unit price: any change to the basket changes it.
 ``Proposal.prepare_body`` gives the exact /v1/prepare body.
 
+**Changing a basket** (the card's actions, runner.py). A proposal keeps what it was built from:
+the shopping lines, each food's ``Sourcing`` (its remembered product as looked up, or the
+search's query and candidates) and the ``Decisions`` made on the card. An action changes one
+food's sourcing (another product, a new search) or a decision, and ``Proposal.changed`` puts the
+basket together again with ``assemble``, as a build does but without asking the gateway: the
+lines, the totals, the flags and the fingerprint all follow. The decisions:
+
+- a "check units" food bought anyway, or left out as ``have_enough``;
+- a food left out ``this_week`` ("Just this week"; Tandoor is untouched), or ``on_hand`` ("We
+  have it": on hand in Tandoor, and its lines there are gone);
+- a line's number of packs, for this basket only. It settles "check quantity", "many packs"
+  and "sold by weight", and holds for the line's product and foods: it lapses when either
+  changes;
+- a line's product confirmed. It settles "new", "usual product unavailable" and "stock
+  unknown".
+
+**A line with several foods.** The actions name a food. Confirming a line and setting its
+packs act on the whole line holding the food. The others change that food only (choosing its
+product, forgetting it, its search words, leaving it out, a "check units" decision): a line it
+shared is counted again, and priced, for the foods left on it.
+
 ``Proposal.as_dict`` and ``from_dict`` save it as JSON and read it back (runner.py keeps it in
-Home Assistant's storage, so the basket outlives a restart). What is kept is what the basket
-shows and approves: each line's product, quantity, unit price, flags and source, and for each
-shopping line its food, unit, need, have and buy. Not kept: the Tandoor entries behind a line,
-and the other candidates a line could switch to.
+Home Assistant's storage, so the basket outlives a restart). Kept: what the basket shows and
+approves (each line's product, quantity, unit price, flags and source, and for each shopping
+line its food, unit, need, have and buy), and what it was built from (the shopping lines, each
+food's sourcing, so also the other products a line can switch to, and the decisions). Not
+kept: the Tandoor entries behind a line. A basket saved before (version 0.1) has no
+``shopping``: it is shown as it was, and can't be changed (``editable``).
 
 No Home Assistant imports: the memory is anything with ``get(retailer, food_id)``,
 ``pack_choice(food_id)`` and ``search_words(food_id)``.
@@ -38,8 +61,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -60,6 +83,7 @@ from .matching import (
     need_for,
     pack_count,
     per_pack,
+    rank,
 )
 from .memory import Remembered
 
@@ -76,14 +100,44 @@ REVIEW_FLAGS = frozenset(
 )
 """The flags that need a look before approval. NEW doesn't: approving confirms new products."""
 
+QUANTITY_FLAGS = frozenset({Flag.CHECK_QUANTITY, Flag.MANY_PACKS, Flag.SOLD_BY_WEIGHT})
+"""What a number of packs set on the card settles."""
+
+CONFIRM_FLAGS = frozenset({Flag.NEW, Flag.USUAL_UNAVAILABLE, Flag.STOCK_UNKNOWN})
+"""What confirming a line's product on the card settles."""
+
+NO_NAME = "There is no name to search for"
+
 type Source = Literal["memory", "search"]
-type LeftOutReason = Literal["ticked", "covered", "check_units"]
+type LeftOutReason = Literal[
+    "ticked", "on_hand", "covered", "this_week", "check_units", "have_enough"
+]
+LEFT_OUT_REASONS: tuple[LeftOutReason, ...] = (
+    "ticked",
+    "on_hand",
+    "covered",
+    "this_week",
+    "check_units",
+    "have_enough",
+)
 type UnmatchedReason = Literal["search_failed", "nothing_found", "none_available"]
+UNMATCHED_REASONS: tuple[UnmatchedReason, ...] = (
+    "search_failed",
+    "nothing_found",
+    "none_available",
+)
+type UnitDecision = Literal["buy_anyway", "have_enough"]
+UNIT_DECISIONS: tuple[UnitDecision, ...] = ("buy_anyway", "have_enough")
 
 
 @dataclass(frozen=True, slots=True)
 class LeftOut:
-    """A shopping line not in the basket, and why."""
+    """A shopping line not in the basket, and why.
+
+    ``ticked`` in Tandoor; ``on_hand`` ("We have it"); ``covered`` (the Pantry holds all of it);
+    ``this_week`` ("Just this week"); ``check_units`` (in units the Pantry doesn't match, not
+    decided yet); ``have_enough`` (decided so).
+    """
 
     line: ShoppingLine
     reason: LeftOutReason
@@ -113,9 +167,11 @@ class ProposalLine:
     qty: int
     unit_price: Decimal
     source: Source
-    """memory: the remembered product; search: chosen by search (also when merged with one)."""
+    """memory: a product used as is (remembered, or chosen on the card); search: chosen by
+    search (also when merged with one)."""
     flags: frozenset[Flag] = frozenset()
     alternatives: tuple[Match, ...] = ()
+    """The other products its foods' searches found, usable, each once, best first."""
     query: str | None = None
     """What was searched, for lines found by search."""
     pack_choice: PackChoice = PackChoice.CHEAPEST
@@ -137,6 +193,11 @@ class ProposalLine:
         return tuple(dict.fromkeys(line.food.name for line in self.lines))
 
     @property
+    def key(self) -> tuple[str, frozenset[int]]:
+        """Its product and foods: what a number of packs set on the card is kept for."""
+        return self.product_uid, frozenset(self.food_ids)
+
+    @property
     def line_total(self) -> Decimal:
         """What ``qty`` packs cost."""
         return self.unit_price * self.qty
@@ -147,7 +208,7 @@ class ProposalLine:
         return bool(self.flags & REVIEW_FLAGS)
 
     def as_dict(self) -> dict[str, Any]:
-        """The line as JSON (without its alternatives)."""
+        """The line as JSON (its alternatives come from the proposal's sourcing)."""
         return {
             "lines": [_shopping_line_dict(line) for line in self.lines],
             "product": _product_dict(self.product),
@@ -178,6 +239,146 @@ class ProposalLine:
 
 
 @dataclass(frozen=True, slots=True)
+class Sourcing:
+    """Where one food's product comes from; kept so the basket can be put together again.
+
+    Either a product used as is, whatever the food's lines need (``product``: the remembered
+    one as looked up, or one chosen on the card), or else what the search for ``query`` found
+    (``candidates``, at most 5), the best of which is chosen for each of the food's lines. The
+    candidates stay when a product is chosen: they are the line's other choices.
+    """
+
+    food_id: int
+    query: str
+    """What was searched for; for a product used as is, what its name is scored against."""
+    pack_choice: PackChoice = PackChoice.CHEAPEST
+    """The food's own pack choice, else the basket's."""
+    product: Product | None = None
+    fixed: int | None = None
+    """The remembered product's fixed number of packs, if it has one."""
+    confirmed: bool = False
+    """``product`` is confirmed in the memory."""
+    candidates: tuple[Product, ...] = ()
+    error: QueryError | None = None
+    """Why the search failed."""
+    searched: bool = True
+    """False when there was nothing to search for (a blank name)."""
+    usual_unavailable: bool = False
+    """The remembered product was gone, out of stock or without a price, so it was searched."""
+
+    @property
+    def source(self) -> Source:
+        """memory: a product used as is; search: chosen from the candidates."""
+        return "memory" if self.product is not None else "search"
+
+    def using(self, product: Product, *, fixed: int | None = None) -> Sourcing:
+        """Use ``product`` as is from now on, confirmed (it was chosen or confirmed)."""
+        return replace(
+            self,
+            product=product,
+            fixed=fixed,
+            confirmed=True,
+            error=None,
+            searched=True,
+            usual_unavailable=False,
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        """The sourcing as JSON."""
+        return {
+            "food_id": self.food_id,
+            "query": self.query,
+            "pack_choice": self.pack_choice.value,
+            "product": _product_dict(self.product) if self.product is not None else None,
+            "fixed": self.fixed,
+            "confirmed": self.confirmed,
+            "candidates": [_product_dict(product) for product in self.candidates],
+            "error": _query_error_dict(self.error) if self.error is not None else None,
+            "searched": self.searched,
+            "usual_unavailable": self.usual_unavailable,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Sourcing:
+        """Read a sourcing saved by ``as_dict``."""
+        fixed = data.get("fixed")
+        if fixed is not None and (
+            not isinstance(fixed, int) or isinstance(fixed, bool) or not 1 <= fixed <= MAX_QTY
+        ):
+            raise ValueError(f"Not a number of packs: {fixed!r}")
+        product = data.get("product")
+        error = data.get("error")
+        return cls(
+            food_id=int(data["food_id"]),
+            query=str(data["query"]),
+            pack_choice=PackChoice(data.get("pack_choice", PackChoice.CHEAPEST)),
+            product=_product(product) if product is not None else None,
+            fixed=fixed,
+            confirmed=data.get("confirmed") is True,
+            candidates=tuple(_product(candidate) for candidate in data.get("candidates", ())),
+            error=_query_error(error) if error is not None else None,
+            searched=data.get("searched", True) is not False,
+            usual_unavailable=data.get("usual_unavailable") is True,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Decisions:
+    """What was decided on the card for this basket. A new build starts with none."""
+
+    units: Mapping[int, UnitDecision] = field(default_factory=dict)
+    """A "check units" food bought anyway (its whole need, the Pantry ignored), or have enough."""
+    this_week: frozenset[int] = frozenset()
+    """Foods left out of this basket only ("Just this week")."""
+    on_hand: frozenset[int] = frozenset()
+    """Foods set on hand in Tandoor ("We have it")."""
+    quantities: Mapping[tuple[str, frozenset[int]], int] = field(default_factory=dict)
+    """A line's number of packs, by its product and foods (``ProposalLine.key``)."""
+    confirmed: Mapping[int, str] = field(default_factory=dict)
+    """A food's product confirmed on the card, by product id."""
+
+    def as_dict(self) -> dict[str, Any]:
+        """The decisions as JSON."""
+        return {
+            "units": {str(food_id): units for food_id, units in sorted(self.units.items())},
+            "this_week": sorted(self.this_week),
+            "on_hand": sorted(self.on_hand),
+            "quantities": [
+                {"product_uid": uid, "food_ids": sorted(foods), "qty": qty}
+                for (uid, foods), qty in sorted(
+                    self.quantities.items(), key=lambda item: (item[0][0], sorted(item[0][1]))
+                )
+            ],
+            "confirmed": {str(food_id): uid for food_id, uid in sorted(self.confirmed.items())},
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Decisions:
+        """Read decisions saved by ``as_dict``."""
+        units: dict[int, UnitDecision] = {}
+        for food_id, decision in (data.get("units") or {}).items():
+            if decision not in UNIT_DECISIONS:
+                raise ValueError(f"Unknown decision {decision!r}")
+            units[int(food_id)] = decision
+        quantities: dict[tuple[str, frozenset[int]], int] = {}
+        for item in data.get("quantities") or ():
+            qty = item["qty"]
+            if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= MAX_QTY:
+                raise ValueError(f"Not a number of packs: {qty!r}")
+            foods = frozenset(int(food_id) for food_id in item["food_ids"])
+            quantities[(str(item["product_uid"]), foods)] = qty
+        return cls(
+            units=units,
+            this_week=frozenset(int(food_id) for food_id in data.get("this_week") or ()),
+            on_hand=frozenset(int(food_id) for food_id in data.get("on_hand") or ()),
+            quantities=quantities,
+            confirmed={
+                int(food_id): str(uid) for food_id, uid in (data.get("confirmed") or {}).items()
+            },
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Proposal:
     """A basket to approve."""
 
@@ -188,11 +389,21 @@ class Proposal:
     unmatched: tuple[Unmatched, ...] = ()
     total: Decimal = Decimal(0)
     fingerprint: str = field(default="")
+    shopping: tuple[ShoppingLine, ...] | None = None
+    """The shopping lines it was built from; None for a basket saved by 0.1."""
+    sourcing: Mapping[int, Sourcing] = field(default_factory=dict)
+    """Each food's sourcing: every food it buys or didn't find, and any sourced since."""
+    decisions: Decisions = field(default_factory=Decisions)
 
     @property
     def short_fingerprint(self) -> str:
         """The fingerprint's first 8 characters, shown on the card and in the notification."""
         return self.fingerprint[:8]
+
+    @property
+    def editable(self) -> bool:
+        """It knows what it was built from, so the card's actions can change it."""
+        return self.shopping is not None
 
     @property
     def to_check(self) -> int:
@@ -211,6 +422,57 @@ class Proposal:
     def needs_review(self) -> bool:
         """Something needs a look before approval: the basket is "review", not "ready"."""
         return self.to_check > 0
+
+    def foods(self) -> dict[int, Food]:
+        """Every food the basket lists (bought, left out or not found), by id."""
+        if self.shopping is not None:
+            listed: Iterable[ShoppingLine] = self.shopping
+        else:
+            listed = [
+                *(shopping for line in self.lines for shopping in line.lines),
+                *(item.line for item in self.left_out),
+                *(item.line for item in self.unmatched),
+            ]
+        foods: dict[int, Food] = {}
+        for line in listed:
+            foods.setdefault(line.food.id, line.food)
+        return foods
+
+    def is_confirmed(self, line: ProposalLine) -> bool:
+        """Every food on the line has its product confirmed: in the memory, or on the card."""
+        return all(self._confirmed(food_id, line.product_uid) for food_id in line.food_ids)
+
+    def _confirmed(self, food_id: int, product_uid: str) -> bool:
+        if self.decisions.confirmed.get(food_id) == product_uid:
+            return True
+        sourcing = self.sourcing.get(food_id)
+        return (
+            sourcing is not None
+            and sourcing.confirmed
+            and sourcing.product is not None
+            and sourcing.product.product_uid == product_uid
+        )
+
+    def quantity_set(self, line: ProposalLine) -> bool:
+        """Its number of packs was set on the card."""
+        return line.key in self.decisions.quantities
+
+    def changed(
+        self,
+        *,
+        sourcing: Mapping[int, Sourcing] | None = None,
+        decisions: Decisions | None = None,
+    ) -> Proposal:
+        """The basket put together again with new sourcing or decisions (``assemble``)."""
+        if self.shopping is None:
+            raise ValueError("A basket saved by version 0.1 can't be changed")
+        return assemble(
+            self.retailer,
+            self.slot_id,
+            self.shopping,
+            self.sourcing if sourcing is None else sourcing,
+            self.decisions if decisions is None else decisions,
+        )
 
     def prepare_body(
         self, approval_id: str, mode: str, limit: Decimal | int | float
@@ -248,19 +510,28 @@ class Proposal:
                 }
                 for item in self.unmatched
             ],
+            "shopping": [_shopping_line_dict(line) for line in self.shopping]
+            if self.shopping is not None
+            else None,
+            "sourcing": [sourcing.as_dict() for sourcing in self.sourcing.values()],
+            "decisions": self.decisions.as_dict(),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Proposal:
-        """Read a basket saved by ``as_dict``. Raises KeyError, TypeError or ValueError."""
+        """Read a basket saved by ``as_dict``. Raises KeyError, TypeError or ValueError.
+
+        A basket saved by 0.1 has no shopping lines, sourcing or decisions: it reads, but it
+        can't be changed.
+        """
         left_out = []
         for item in data.get("left_out", ()):
-            if item["reason"] not in ("ticked", "covered", "check_units"):
+            if item["reason"] not in LEFT_OUT_REASONS:
                 raise ValueError(f"Unknown reason {item['reason']!r}")
             left_out.append(LeftOut(_shopping_line(item["line"]), item["reason"]))
         unmatched = []
         for item in data.get("unmatched", ()):
-            if item["reason"] not in ("search_failed", "nothing_found", "none_available"):
+            if item["reason"] not in UNMATCHED_REASONS:
                 raise ValueError(f"Unknown reason {item['reason']!r}")
             unmatched.append(
                 Unmatched(
@@ -271,15 +542,31 @@ class Proposal:
                     flags=frozenset(Flag(flag) for flag in item.get("flags", ())),
                 )
             )
+        shopping = data.get("shopping")
+        sourcing: dict[int, Sourcing] = {}
+        for item in data.get("sourcing") or ():
+            found = Sourcing.from_dict(item)
+            sourcing[found.food_id] = found
+        lines = tuple(ProposalLine.from_dict(line) for line in data["lines"])
+        if sourcing:
+            lines = tuple(
+                replace(line, alternatives=_alternatives(line.lines, line.product_uid, sourcing))
+                for line in lines
+            )
         slot_id = data.get("slot_id")
         return cls(
             retailer=str(data["retailer"]),
             slot_id=str(slot_id) if slot_id is not None else None,
-            lines=tuple(ProposalLine.from_dict(line) for line in data["lines"]),
+            lines=lines,
             left_out=tuple(left_out),
             unmatched=tuple(unmatched),
             total=Decimal(data["total"]),
             fingerprint=str(data["fingerprint"]),
+            shopping=tuple(_shopping_line(line) for line in shopping)
+            if shopping is not None
+            else None,
+            sourcing=sourcing,
+            decisions=Decisions.from_dict(data.get("decisions") or {}),
         )
 
 
@@ -356,6 +643,25 @@ def _product(data: dict[str, Any]) -> Product:
     )
 
 
+def _query_error_dict(error: QueryError) -> dict[str, Any]:
+    return {
+        "status": error.status,
+        "code": error.code,
+        "kind": error.kind,
+        "message": error.message,
+    }
+
+
+def _query_error(data: dict[str, Any]) -> QueryError:
+    status = data.get("status")
+    return QueryError(
+        status=status if isinstance(status, int) and not isinstance(status, bool) else None,
+        code=data.get("code") if isinstance(data.get("code"), str) else None,
+        kind=data.get("kind") if isinstance(data.get("kind"), str) else None,
+        message=str(data["message"]),
+    )
+
+
 def fingerprint(retailer: str, slot_id: str | None, lines: Iterable[ProposalLine]) -> str:
     """SHA-256 over the retailer, the slot and every line's foods, product, qty and unit price."""
     payload = {
@@ -392,6 +698,16 @@ def line_need(line: ShoppingLine) -> Need:
     return need_for(amount, line.unit, is_count_unit=line.is_count_unit)
 
 
+def available(result: LookupResult | None) -> Product | None:
+    """The looked-up product, if it can still be bought: found, not out of stock, priced."""
+    if result is None or not result.found or result.product is None:
+        return None
+    product = result.product
+    if product.in_stock is False or product.price is None:
+        return None
+    return product
+
+
 @dataclass(slots=True)
 class _Part:
     """One shopping line's product, before lines on the same product are merged."""
@@ -402,7 +718,6 @@ class _Part:
     source: Source
     fixed: bool
     pack_choice: PackChoice
-    alternatives: tuple[Match, ...] = ()
     query: str | None = None
 
 
@@ -417,104 +732,217 @@ async def async_build_proposal(
     pack_choice: PackChoice = PackChoice.CHEAPEST,
 ) -> Proposal:
     """Build the basket for ``retailer`` from the shopping lines (see the module notes)."""
+    shopping = tuple(lines)
+    units: dict[int, UnitDecision] = {food_id: "buy_anyway" for food_id in buy_anyway}
+    decisions = Decisions(units=units)
+    _, wanted = classify(shopping, decisions)
+    sourcing = await async_source(
+        client, memory, retailer, (line.food for line in wanted), pack_choice=pack_choice
+    )
+    return assemble(retailer, slot_id, shopping, sourcing, decisions)
+
+
+def classify(
+    shopping: Iterable[ShoppingLine], decisions: Decisions
+) -> tuple[list[LeftOut], list[ShoppingLine]]:
+    """The lines left out, each with why, and the lines to buy."""
     left_out: list[LeftOut] = []
     wanted: list[ShoppingLine] = []
-    for line in lines:
-        if line.checked:
-            left_out.append(LeftOut(line, "ticked"))
-        elif line.check_units and line.food.id not in buy_anyway:
-            left_out.append(LeftOut(line, "check_units"))
-        elif is_covered(line):
-            left_out.append(LeftOut(line, "covered"))
-        else:
+    for line in shopping:
+        reason = _left_out_reason(line, decisions)
+        if reason is None:
             wanted.append(line)
+        else:
+            left_out.append(LeftOut(line, reason))
+    return left_out, wanted
 
-    remembered = {line.food.id: memory.get(retailer, line.food.id) for line in wanted}
+
+def _left_out_reason(line: ShoppingLine, decisions: Decisions) -> LeftOutReason | None:
+    food_id = line.food.id
+    if line.checked:
+        return "ticked"
+    if food_id in decisions.on_hand:
+        return "on_hand"
+    if is_covered(line):
+        return "covered"
+    if food_id in decisions.this_week:
+        return "this_week"
+    if line.check_units:
+        decision = decisions.units.get(food_id)
+        if decision == "buy_anyway":
+            return None
+        return "have_enough" if decision == "have_enough" else "check_units"
+    return None
+
+
+async def async_source(
+    client: GatewayClient,
+    memory: Remembered,
+    retailer: str,
+    foods: Iterable[Food],
+    *,
+    pack_choice: PackChoice = PackChoice.CHEAPEST,
+) -> dict[int, Sourcing]:
+    """Find each food's product: one ``lookup`` for the remembered ones, one ``search_batch``.
+
+    A remembered product that can still be bought is used as is. The others are searched for
+    by the food's search words, else the remembered hint, else the food's name; a failed query
+    is kept in its food's sourcing. Raises the gateway's error when a whole call fails.
+    """
+    unique: dict[int, Food] = {}
+    for food in foods:
+        unique.setdefault(food.id, food)
+    remembered = {food_id: memory.get(retailer, food_id) for food_id in unique}
     uids = [rec.product_uid for rec in remembered.values() if rec is not None]
     looked_up = await client.lookup(retailer, uids) if uids else {}
 
-    parts: list[_Part] = []
-    unmatched: list[Unmatched] = []
-    to_search: list[tuple[ShoppingLine, str, bool]] = []  # line, query, usual unavailable
-    choices = {line.food.id: memory.pack_choice(line.food.id) or pack_choice for line in wanted}
-    for line in wanted:
-        need = line_need(line)
-        rec = remembered[line.food.id]
-        words = memory.search_words(line.food.id)
-        if rec is not None:
-            product = _available(looked_up.get(rec.product_uid))
-            if product is not None:
-                fixed = rec.quantity if isinstance(rec.quantity, int) else None
-                found = match(product, need, words or rec.hint or line.food.name, quantity=fixed)
-                parts.append(
-                    _Part(line, need, found, "memory", fixed is not None, choices[line.food.id])
-                )
-                continue
-        text = words or (rec.hint if rec is not None and rec.hint else None) or line.food.name
-        extra = frozenset({Flag.USUAL_UNAVAILABLE}) if rec is not None else frozenset()
-        try:
-            to_search.append((line, clean_query(text), rec is not None))
-        except ValueError:
-            unmatched.append(
-                Unmatched(line, text, "nothing_found", "There is no name to search for", None,
-                          extra)
+    found: dict[int, Sourcing] = {}
+    to_search: list[int] = []
+    for food_id, food in unique.items():
+        rec = remembered[food_id]
+        choice = memory.pack_choice(food_id) or pack_choice
+        words = memory.search_words(food_id)
+        text = words or (rec.hint if rec is not None and rec.hint else None) or food.name
+        if rec is not None and (product := available(looked_up.get(rec.product_uid))):
+            found[food_id] = Sourcing(
+                food_id,
+                text,
+                choice,
+                product=product,
+                fixed=rec.quantity if isinstance(rec.quantity, int) else None,
+                confirmed=rec.confirmed,
             )
+            continue
+        gone = rec is not None
+        try:
+            query = clean_query(text)
+        except ValueError:
+            found[food_id] = Sourcing(
+                food_id, text, choice, searched=False, usual_unavailable=gone
+            )
+            continue
+        found[food_id] = Sourcing(food_id, query, choice, usual_unavailable=gone)
+        to_search.append(food_id)
 
     if to_search:
-        queries = list(dict.fromkeys(query for _, query, _ in to_search))
+        queries = list(dict.fromkeys(found[food_id].query for food_id in to_search))
         results = await client.search_batch(retailer, queries, limit=SEARCH_CANDIDATES)
         by_query = dict(zip(queries, results, strict=True))
-        for line, query, usual_gone in to_search:
-            extra = frozenset({Flag.USUAL_UNAVAILABLE}) if usual_gone else frozenset()
-            result = by_query[query]
-            if result.error is not None:
-                unmatched.append(
-                    Unmatched(line, query, "search_failed", result.error.message, result.error,
-                              extra)
-                )
-                continue
-            need = line_need(line)
-            choice = choices[line.food.id]
-            chosen, alternatives = choose(query, need, result.candidates, pack_choice=choice)
-            if chosen is None:
-                reason: UnmatchedReason = "none_available" if result.candidates else "nothing_found"
-                message = (
-                    f'Nothing found for "{query}"'
-                    if reason == "nothing_found"
-                    else f'Nothing for "{query}" is in stock with a price'
-                )
-                unmatched.append(Unmatched(line, query, reason, message, None, extra))
-                continue
-            chosen = _with_flags(chosen, extra)
-            parts.append(_Part(line, need, chosen, "search", False, choice, alternatives, query))
+        for food_id in to_search:
+            result = by_query[found[food_id].query]
+            found[food_id] = replace(
+                found[food_id], candidates=tuple(result.candidates), error=result.error
+            )
+    return found
 
-    proposal_lines = _merge(parts)
-    total = sum((line.line_total for line in proposal_lines), Decimal(0))
+
+def assemble(
+    retailer: str,
+    slot_id: str | None,
+    shopping: Iterable[ShoppingLine],
+    sourcing: Mapping[int, Sourcing],
+    decisions: Decisions,
+) -> Proposal:
+    """Put the basket together from its shopping lines, its foods' sourcing and the decisions.
+
+    Pure: the gateway isn't asked. Every food to buy must have its sourcing. Products used as
+    is come first, then those chosen by search, each in the order of the shopping lines.
+    """
+    shopping = tuple(shopping)
+    left_out, wanted = classify(shopping, decisions)
+    used: list[_Part] = []
+    searched: list[_Part] = []
+    no_name: list[Unmatched] = []
+    not_found: list[Unmatched] = []
+    for line in wanted:
+        source = sourcing[line.food.id]
+        need = line_need(line)
+        if source.product is not None:
+            found = match(source.product, need, source.query, quantity=source.fixed)
+            used.append(
+                _Part(line, need, found, "memory", source.fixed is not None, source.pack_choice)
+            )
+            continue
+        extra = frozenset({Flag.USUAL_UNAVAILABLE}) if source.usual_unavailable else frozenset()
+        query = source.query
+        if not source.searched:
+            no_name.append(Unmatched(line, query, "nothing_found", NO_NAME, None, extra))
+            continue
+        if source.error is not None:
+            not_found.append(
+                Unmatched(line, query, "search_failed", source.error.message, source.error, extra)
+            )
+            continue
+        chosen, _ = choose(query, need, source.candidates, pack_choice=source.pack_choice)
+        if chosen is None:
+            reason: UnmatchedReason = "none_available" if source.candidates else "nothing_found"
+            message = (
+                f'Nothing found for "{query}"'
+                if reason == "nothing_found"
+                else f'Nothing for "{query}" is in stock with a price'
+            )
+            not_found.append(Unmatched(line, query, reason, message, None, extra))
+            continue
+        chosen = _with_flags(chosen, extra)
+        searched.append(_Part(line, need, chosen, "search", False, source.pack_choice, query))
+
+    lines = tuple(_decided(line, sourcing, decisions) for line in _merge([*used, *searched]))
+    total = sum((line.line_total for line in lines), Decimal(0))
     return Proposal(
         retailer=retailer,
         slot_id=slot_id,
-        lines=tuple(proposal_lines),
+        lines=lines,
         left_out=tuple(left_out),
-        unmatched=tuple(unmatched),
+        unmatched=(*no_name, *not_found),
         total=total,
-        fingerprint=fingerprint(retailer, slot_id, proposal_lines),
+        fingerprint=fingerprint(retailer, slot_id, lines),
+        shopping=shopping,
+        sourcing=dict(sourcing),
+        decisions=decisions,
     )
-
-
-def _available(result: LookupResult | None) -> Product | None:
-    """The looked-up product, if it can still be bought: found, not out of stock, priced."""
-    if result is None or not result.found or result.product is None:
-        return None
-    product = result.product
-    if product.in_stock is False or product.price is None:
-        return None
-    return product
 
 
 def _with_flags(m: Match, extra: frozenset[Flag]) -> Match:
     if not extra:
         return m
     return Match(m.product, m.pack, m.qty, m.leftover, m.score, m.flags | extra)
+
+
+def _decided(
+    line: ProposalLine, sourcing: Mapping[int, Sourcing], decisions: Decisions
+) -> ProposalLine:
+    """The line with its other choices, and with what was decided for it on the card."""
+    flags = set(line.flags)
+    qty = line.qty
+    if (packs := decisions.quantities.get(line.key)) is not None:
+        qty = packs
+        flags -= QUANTITY_FLAGS
+    if all(decisions.confirmed.get(food_id) == line.product_uid for food_id in line.food_ids):
+        flags -= CONFIRM_FLAGS
+    return replace(
+        line,
+        qty=qty,
+        flags=frozenset(flags),
+        alternatives=_alternatives(line.lines, line.product_uid, sourcing),
+    )
+
+
+def _alternatives(
+    lines: Iterable[ShoppingLine], product_uid: str, sourcing: Mapping[int, Sourcing]
+) -> tuple[Match, ...]:
+    """The other usable candidates of the line's foods, each once, best first for each line."""
+    others: dict[str, Match] = {}
+    for line in lines:
+        source = sourcing.get(line.food.id)
+        if source is None or not source.candidates:
+            continue
+        ranked = rank(
+            source.query, line_need(line), source.candidates, pack_choice=source.pack_choice
+        )
+        for candidate in ranked:
+            if candidate.product.product_uid != product_uid:
+                others.setdefault(candidate.product.product_uid, candidate)
+    return tuple(others.values())
 
 
 def _merge(parts: Sequence[_Part]) -> list[ProposalLine]:
@@ -545,11 +973,6 @@ def _merge(parts: Sequence[_Part]) -> list[ProposalLine]:
                     flags.add(Flag.CHECK_QUANTITY)
                 if qty > MANY_PACKS:
                     flags.add(Flag.MANY_PACKS)
-        alternatives: dict[str, Match] = {}
-        for part in group:
-            for alt in part.alternatives:
-                if alt.product.product_uid != product.product_uid:
-                    alternatives.setdefault(alt.product.product_uid, alt)
         source: Source = "memory" if all(p.source == "memory" for p in group) else "search"
         out.append(
             ProposalLine(
@@ -559,7 +982,6 @@ def _merge(parts: Sequence[_Part]) -> list[ProposalLine]:
                 unit_price=product.price,
                 source=source,
                 flags=frozenset(flags),
-                alternatives=tuple(alternatives.values()),
                 query=next((p.query for p in group if p.query), None),
                 pack_choice=first.pack_choice,
             )
