@@ -25,6 +25,8 @@ The actions follow the same rules, under the same lock:
 - ``async_have_it`` ("We have it"): the on-hand guard (rule 3), then the food's open entries
   shown on the list are deleted, then the food is set on hand in Tandoor for the household
   (``food/batch_update``), then the on-hand store (onhand.py) records it; the list is read again.
+  Then those listening (``async_on_have_it``: the basket, basket/runner.py) are told, so the
+  basket leaves the food out; a listener's failure is logged, as Tandoor has taken the change.
 - ``async_set_on_hand``: the on-hand guard, then on hand set or cleared for the food (with
   ``on_hand`` false, this is "Need it again"), then the store follows.
 - ``async_book_in`` (PLAN.md 3.8): one Pantry entry, created with POST, the only Pantry write
@@ -42,7 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -130,6 +132,7 @@ class ShoppingWriter:
         self._entry = entry
         self._shown = shown
         self._lock = asyncio.Lock()
+        self._have_it_listeners: list[Callable[[int], Awaitable[None]]] = []
 
     @property
     def _client(self) -> TandoorClient:
@@ -158,6 +161,15 @@ class ShoppingWriter:
             await self._run(plan_delete(items), items)
 
     # -- on hand ------------------------------------------------------------------------------
+
+    def async_on_have_it(self, listener: Callable[[int], Awaitable[None]]) -> Callable[[], None]:
+        """Await ``listener(food_id)`` after each "We have it"; return a function that stops it."""
+        self._have_it_listeners.append(listener)
+
+        def remove() -> None:
+            self._have_it_listeners.remove(listener)
+
+        return remove
 
     async def async_have_it(
         self, *, item_id: str | None = None, food_id: int | None = None
@@ -193,6 +205,11 @@ class ShoppingWriter:
                 await self._client.set_food_on_hand([food.id], True)
                 self._wrote()
                 await self._entry.runtime_data.onhand.async_mark(food.id, food.name)
+            for listener in list(self._have_it_listeners):
+                try:
+                    await listener(food.id)
+                except Exception:  # noqa: BLE001  (Tandoor took it: a listener mustn't undo that)
+                    LOGGER.exception("The basket couldn't leave out %s, which you have", food.name)
             return food
 
     async def async_set_on_hand(

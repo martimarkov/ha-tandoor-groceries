@@ -69,6 +69,27 @@
     },
     "set_pack_choice": {
       "service": "mdi:package-variant"
+    },
+    "choose_product": {
+      "service": "mdi:swap-horizontal"
+    },
+    "confirm_line": {
+      "service": "mdi:check-decagram-outline"
+    },
+    "forget_product": {
+      "service": "mdi:eraser"
+    },
+    "set_line_quantity": {
+      "service": "mdi:counter"
+    },
+    "resolve_unit_mismatch": {
+      "service": "mdi:scale-balance"
+    },
+    "drop_line": {
+      "service": "mdi:calendar-remove-outline"
+    },
+    "set_search_words": {
+      "service": "mdi:text-search"
     }
   }
 }

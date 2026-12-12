@@ -144,3 +144,145 @@ set_pack_choice:
             - least_left_over
             - default
           translation_key: pack_choice_override
+choose_product:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 7
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    product_uid:
+      required: true
+      example: fake-mince-750g
+      selector:
+        text:
+confirm_line:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 7
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    product_uid:
+      required: false
+      example: fake-mince-500g
+      selector:
+        text:
+forget_product:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 7
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+set_line_quantity:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 7
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    quantity:
+      required: true
+      example: 2
+      selector:
+        number:
+          min: 1
+          max: 20
+          step: 1
+          mode: box
+    product_uid:
+      required: false
+      example: fake-mince-500g
+      selector:
+        text:
+resolve_unit_mismatch:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 13
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    decision:
+      required: true
+      selector:
+        select:
+          options:
+            - buy_anyway
+            - have_enough
+          translation_key: unit_decision
+drop_line:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 7
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+set_search_words:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    food_id:
+      required: true
+      example: 8
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    words:
+      required: false
+      example: loose brown onions
+      selector:
+        text:

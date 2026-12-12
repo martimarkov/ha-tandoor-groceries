@@ -25,6 +25,26 @@
   name): ``cheapest``, ``least_left_over``, or ``default`` to follow the options again. It holds
   at every shop, from the next build.
 
+The basket card's actions (C2, need a gateway) change the last basket now (basket/runner.py).
+Each names a food (``food_id``); a food the basket has no line for that the action can change
+is refused, as is a basket being built or none at all:
+
+- ``choose_product`` (``product_uid``): one of the line's other products, or any product the
+  gateway finds at the basket's shop; remembered for the food, confirmed;
+- ``confirm_line``: the line's product remembered as confirmed for each of its foods;
+- ``forget_product``: the food's remembered product forgotten, and the food searched again;
+- ``set_line_quantity`` (``quantity``, 1 to 20): the line's packs, in this basket only;
+- ``resolve_unit_mismatch`` (``decision``): a "check units" food bought anyway
+  (``buy_anyway``) or left out as covered (``have_enough``);
+- ``drop_line`` ("Just this week"): the food left out of this basket; Tandoor is untouched;
+- ``set_search_words`` (``words``; leaving them out or empty clears them): searched instead of
+  the food's name from now on, at every shop; the remembered product is forgotten and the food
+  searched again now.
+
+``confirm_line`` and ``set_line_quantity`` act on the line holding the food, with all its
+foods; ``product_uid`` says which line when the food is on two. The others change that food
+only. "We have it" on the card is ``have_it``: the basket then leaves the food out as on hand.
+
 All but ``refresh`` act on one config entry: the one named, or the only one there is. The
 Tandoor ones run through the writer (writer.py), one change at a time, under the same rules as
 edits from the to-do list.
@@ -47,8 +67,9 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.selector import ConfigEntrySelector
 
+from .basket.builder import UNIT_DECISIONS
 from .basket.matching import PackChoice
-from .basket.runner import basket_counts, basket_lists
+from .basket.runner import MAX_LINE_QUANTITY, BasketRunner, basket_counts, basket_lists
 from .const import DOMAIN
 from .coordinator import GatewayData, TandoorConfigEntry
 from .gateway.models import listed_retailers
@@ -59,6 +80,13 @@ SERVICE_SET_ON_HAND = "set_on_hand"
 SERVICE_BOOK_IN = "book_in"
 SERVICE_BUILD_BASKET = "build_basket"
 SERVICE_SET_PACK_CHOICE = "set_pack_choice"
+SERVICE_CHOOSE_PRODUCT = "choose_product"
+SERVICE_CONFIRM_LINE = "confirm_line"
+SERVICE_FORGET_PRODUCT = "forget_product"
+SERVICE_SET_LINE_QUANTITY = "set_line_quantity"
+SERVICE_RESOLVE_UNIT_MISMATCH = "resolve_unit_mismatch"
+SERVICE_DROP_LINE = "drop_line"
+SERVICE_SET_SEARCH_WORDS = "set_search_words"
 
 ATTR_ITEM_ID = "item_id"
 ATTR_FOOD_ID = "food_id"
@@ -72,6 +100,10 @@ ATTR_NOTE = "note"
 ATTR_RETAILER = "retailer"
 ATTR_SLOT_ID = "slot_id"
 ATTR_CHOICE = "choice"
+ATTR_PRODUCT_UID = "product_uid"
+ATTR_QUANTITY = "quantity"
+ATTR_DECISION = "decision"
+ATTR_WORDS = "words"
 DEFAULT_CHOICE = "default"
 
 # Tandoor keeps at most 256 characters of a Pantry entry's note.
@@ -148,6 +180,39 @@ SET_PACK_CHOICE_SCHEMA = probatio.All(
         }
     ),
     probatio.ExactlyOne(ATTR_FOOD_ID, ATTR_FOOD),
+)
+
+
+_ONE_FOOD = {**_ENTRY, probatio.Required(ATTR_FOOD_ID): _FOOD_ID}
+
+CHOOSE_PRODUCT_SCHEMA = probatio.Schema(
+    {**_ONE_FOOD, probatio.Required(ATTR_PRODUCT_UID): _NAME}
+)
+
+CONFIRM_LINE_SCHEMA = probatio.Schema(
+    {**_ONE_FOOD, probatio.Optional(ATTR_PRODUCT_UID): _NAME}
+)
+
+FORGET_PRODUCT_SCHEMA = probatio.Schema(_ONE_FOOD)
+
+SET_LINE_QUANTITY_SCHEMA = probatio.Schema(
+    {
+        **_ONE_FOOD,
+        probatio.Required(ATTR_QUANTITY): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=1, max=MAX_LINE_QUANTITY)
+        ),
+        probatio.Optional(ATTR_PRODUCT_UID): _NAME,
+    }
+)
+
+RESOLVE_UNIT_MISMATCH_SCHEMA = probatio.Schema(
+    {**_ONE_FOOD, probatio.Required(ATTR_DECISION): probatio.In(UNIT_DECISIONS)}
+)
+
+DROP_LINE_SCHEMA = probatio.Schema(_ONE_FOOD)
+
+SET_SEARCH_WORDS_SCHEMA = probatio.Schema(
+    {**_ONE_FOOD, probatio.Optional(ATTR_WORDS, default=""): probatio.Any(None, cv.string)}
 )
 
 
@@ -275,6 +340,38 @@ def async_setup_services(hass: HomeAssistant) -> None:
             food.id, None if choice == DEFAULT_CHOICE else PackChoice(choice)
         )
 
+    def basket(call: ServiceCall) -> BasketRunner:
+        return _gateway(_one_entry(hass, call)).basket
+
+    async def choose_product(call: ServiceCall) -> None:
+        await basket(call).async_choose_product(
+            call.data[ATTR_FOOD_ID], call.data[ATTR_PRODUCT_UID]
+        )
+
+    async def confirm_line(call: ServiceCall) -> None:
+        await basket(call).async_confirm_line(
+            call.data[ATTR_FOOD_ID], call.data.get(ATTR_PRODUCT_UID)
+        )
+
+    async def forget_product(call: ServiceCall) -> None:
+        await basket(call).async_forget_product(call.data[ATTR_FOOD_ID])
+
+    async def set_line_quantity(call: ServiceCall) -> None:
+        await basket(call).async_set_line_quantity(
+            call.data[ATTR_FOOD_ID], call.data[ATTR_QUANTITY], call.data.get(ATTR_PRODUCT_UID)
+        )
+
+    async def resolve_unit_mismatch(call: ServiceCall) -> None:
+        await basket(call).async_resolve_unit_mismatch(
+            call.data[ATTR_FOOD_ID], call.data[ATTR_DECISION]
+        )
+
+    async def drop_line(call: ServiceCall) -> None:
+        await basket(call).async_drop_line(call.data[ATTR_FOOD_ID])
+
+    async def set_search_words(call: ServiceCall) -> None:
+        await basket(call).async_set_search_words(call.data[ATTR_FOOD_ID], call.data[ATTR_WORDS])
+
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_HAVE_IT, have_it, schema=HAVE_IT_SCHEMA)
     hass.services.async_register(
@@ -297,3 +394,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, SERVICE_SET_PACK_CHOICE, set_pack_choice, schema=SET_PACK_CHOICE_SCHEMA
     )
+    for name, handler, schema in (
+        (SERVICE_CHOOSE_PRODUCT, choose_product, CHOOSE_PRODUCT_SCHEMA),
+        (SERVICE_CONFIRM_LINE, confirm_line, CONFIRM_LINE_SCHEMA),
+        (SERVICE_FORGET_PRODUCT, forget_product, FORGET_PRODUCT_SCHEMA),
+        (SERVICE_SET_LINE_QUANTITY, set_line_quantity, SET_LINE_QUANTITY_SCHEMA),
+        (SERVICE_RESOLVE_UNIT_MISMATCH, resolve_unit_mismatch, RESOLVE_UNIT_MISMATCH_SCHEMA),
+        (SERVICE_DROP_LINE, drop_line, DROP_LINE_SCHEMA),
+        (SERVICE_SET_SEARCH_WORDS, set_search_words, SET_SEARCH_WORDS_SCHEMA),
+    ):
+        hass.services.async_register(DOMAIN, name, handler, schema=schema)

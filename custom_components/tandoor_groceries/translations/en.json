@@ -521,6 +521,128 @@
           "description": "Cheapest, least left over, or default to follow the options again."
         }
       }
+    },
+    "choose_product": {
+      "name": "Choose a basket product",
+      "description": "Buys another product for a food in the basket now, and remembers it for the food at this shop, confirmed, so the next basket uses it too. The product is one of the line's other products, or any product id the shop has.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        },
+        "product_uid": {
+          "name": "Product",
+          "description": "The shop's id of the product, as the basket lists it."
+        }
+      }
+    },
+    "confirm_line": {
+      "name": "Confirm a basket line",
+      "description": "Remembers the product of the line holding the food as confirmed, for each food on the line. The line is then no longer new, and an unknown stock or a usual product that was unavailable no longer needs a look.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        },
+        "product_uid": {
+          "name": "Product",
+          "description": "The line's product, when the food is on more than one line."
+        }
+      }
+    },
+    "forget_product": {
+      "name": "Forget a basket product",
+      "description": "Forgets the product remembered for a food at the basket's shop, and searches for the food again now.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        }
+      }
+    },
+    "set_line_quantity": {
+      "name": "Set a basket line's packs",
+      "description": "How many packs the line holding the food buys, in this basket only. It settles a quantity that needed a look.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        },
+        "quantity": {
+          "name": "Packs",
+          "description": "From 1 to 20."
+        },
+        "product_uid": {
+          "name": "Product",
+          "description": "The line's product, when the food is on more than one line."
+        }
+      }
+    },
+    "resolve_unit_mismatch": {
+      "name": "Decide a food in other units",
+      "description": "For a food whose line is in units the Pantry doesn't match: buy its whole need anyway, with the Pantry ignored, or leave it out because you have enough.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        },
+        "decision": {
+          "name": "Decision",
+          "description": "Buy anyway, or have enough."
+        }
+      }
+    },
+    "drop_line": {
+      "name": "Just this week",
+      "description": "Leaves a food out of this basket only. Tandoor is left as it is, so it comes back in the next basket built while it is on the list.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        }
+      }
+    },
+    "set_search_words": {
+      "name": "Set a food's search words",
+      "description": "Words searched for instead of the food's name, at every shop, from now on. The product remembered at the basket's shop is forgotten and the food is searched for again now. Leave the words out to search by the name again.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "food_id": {
+          "name": "Food",
+          "description": "Tandoor's id of the food."
+        },
+        "words": {
+          "name": "Search words",
+          "description": "For example: loose brown onions."
+        }
+      }
     }
   },
   "selector": {
@@ -542,6 +664,12 @@
         "cheapest": "Cheapest",
         "least_left_over": "Least left over",
         "default": "As the options say"
+      }
+    },
+    "unit_decision": {
+      "options": {
+        "buy_anyway": "Buy anyway",
+        "have_enough": "Have enough"
       }
     }
   }

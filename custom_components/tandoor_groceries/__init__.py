@@ -138,15 +138,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         await gateway.basket.async_load()
         platforms += GATEWAY_PLATFORMS
 
+    # The writer acts only on the items the list shows now (shown_items), also when the to-do
+    # list is disabled and an action asks for the change.
+    writer = ShoppingWriter(hass, entry, lambda: shown_items(entry))
+    if gateway is not None:
+        # "We have it" leaves the food out of the basket too.
+        entry.async_on_unload(writer.async_on_have_it(gateway.basket.async_food_on_hand))
     entry.runtime_data = TandoorData(
         client=client,
         user=user,
         shopping=shopping,
         pantry=pantry,
         token=token_coordinator,
-        # The writer acts only on the items the list shows now (shown_items), also when the
-        # to-do list is disabled and an action asks for the change.
-        writer=ShoppingWriter(hass, entry, lambda: shown_items(entry)),
+        writer=writer,
         onhand=onhand,
         gateway=gateway,
         platforms=platforms,
