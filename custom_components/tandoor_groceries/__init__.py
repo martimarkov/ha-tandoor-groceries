@@ -19,16 +19,21 @@ Setting up a config entry:
 7. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
-The actions (services.py) and the basket card's websocket command (websocket.py) are
-registered once, in ``async_setup``. The card hears of every change to the basket, of each read
-of the gateway's health (the mode), and of the entry being set up again. Removing the config
-entry also deletes its on-hand list, its product memory and its basket.
+The actions (services.py), the basket card's websocket command (websocket.py) and the card itself
+are set up once, in ``async_setup``: the card's script (frontend/groceries-basket-card.js) is
+served at ``CARD_URL`` and loaded on every dashboard, so it needs no resource of its own. The card
+hears of every change to the basket, of each read of the gateway's health (the mode), and of the
+entry being set up again. Removing the config entry also deletes its on-hand list, its product
+memory and its basket.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import CONF_API_TOKEN, CONF_URL, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -41,12 +46,14 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from .basket.memory import ProductMemory
 from .basket.memory import storage_key as products_key
 from .basket.runner import BasketRunner, basket_signal
 from .basket.runner import storage_key as basket_key
 from .const import (
+    CARD_URL,
     CONF_GATEWAY_TOKEN,
     CONF_GATEWAY_URL,
     DOMAIN,
@@ -80,12 +87,28 @@ GATEWAY_PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.SELECT]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
+CARD_FILE = Path(__file__).parent / "frontend" / "groceries-basket-card.js"
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the integration's actions and the basket card's websocket command."""
+    """Register the actions and the basket card's websocket command, and serve the card."""
     async_setup_services(hass)
     async_setup_websocket(hass)
+    await _async_serve_card(hass)
     return True
+
+
+async def _async_serve_card(hass: HomeAssistant) -> None:
+    """Serve the basket card's script and load it on every dashboard (once per start).
+
+    Browsers cache the script; its URL carries the integration's version, so an update brings
+    the new card.
+    """
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(CARD_FILE), cache_headers=True)]
+    )
+    integration = await async_get_integration(hass, DOMAIN)
+    add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> None:

@@ -62,6 +62,10 @@ ON_HAND_SYNC_TIME: Final = (3, 10)
 # The gateway's /v1/health, which never contacts a shop.
 GATEWAY_INTERVAL: Final = timedelta(minutes=5)
 
+# The basket card (frontend/groceries-basket-card.js): served here, and loaded on every dashboard
+# with the integration's version added (?v=0.2.0), so a browser fetches it again after an update.
+CARD_URL: Final = "/tandoor_groceries/groceries-basket-card.js"
+
 # Repair issues (their ids get the config entry id appended).
 ISSUE_CONNECTOR: Final = "connector_enabled"
 ISSUE_LIST_FULL: Final = "shopping_list_full"

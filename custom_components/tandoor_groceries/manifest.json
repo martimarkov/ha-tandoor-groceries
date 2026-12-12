@@ -3,7 +3,7 @@
   "name": "Tandoor Groceries",
   "codeowners": ["@martimarkov"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["frontend", "http", "websocket_api"],
   "documentation": "https://github.com/martimarkov/ha-tandoor-groceries",
   "integration_type": "service",
   "iot_class": "local_polling",
