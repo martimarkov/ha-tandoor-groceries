@@ -29,6 +29,8 @@
   const QUANTITY_DELAY = 700;
   /** The product drop-down's "Forget and search again". */
   const FORGET = "__forget__";
+  /** A card taken off the page keeps its subscription this long, in case it comes straight back. */
+  const LEAVE_DELAY = 1000;
 
   /** The mode, as the options name it, and its colour. */
   const MODES = {
@@ -257,6 +259,8 @@
       this._retry = undefined;
       this._retries = 0;
       this._watched = undefined;
+      /** The timer that drops the subscription of a card taken off the page. */
+      this._leaving = undefined;
       /** Keys (a line, or a food in a list) with an action under way. */
       this._busy = new Set();
       /** Key → {text, what}: the last action's error, until dismissed or tried again. */
@@ -329,6 +333,8 @@
 
     connectedCallback() {
       this._attached = true;
+      clearTimeout(this._leaving);
+      this._leaving = undefined;
       this._subscribe();
       this._render();
     }
@@ -338,8 +344,17 @@
       for (const key of [...this._timers.keys()]) {
         this._sendQuantity(key); // a change chosen just before leaving still counts
       }
-      this._drop();
-      this._unwatch();
+      // A dashboard takes its cards off the page and puts them back whenever it lays them out
+      // again (the window or the sidebar changed size): a card that is back at once keeps its
+      // subscription, and its buttons stay on.
+      clearTimeout(this._leaving);
+      this._leaving = setTimeout(() => {
+        this._leaving = undefined;
+        if (!this._attached) {
+          this._drop();
+          this._unwatch();
+        }
+      }, LEAVE_DELAY);
     }
 
     getCardSize() {
