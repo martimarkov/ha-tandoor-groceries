@@ -180,6 +180,9 @@ class Memory:
     def pack_choice(self, food_id: int) -> None:
         return None
 
+    def search_words(self, food_id: int) -> None:
+        return None
+
 
 # Foods whose choice is the same in the gateway's first 8 fake products and in the 30.
 MINCE = line(12, "mince", 500, "g")

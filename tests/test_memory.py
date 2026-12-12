@@ -224,3 +224,63 @@ async def test_pack_choices_it_cannot_read_are_skipped(
 
     assert memory.pack_choices() == {1: PackChoice.LEAST_LEFT_OVER}
     assert memory.all("fake") == {}
+
+
+# -- a food's search words ------------------------------------------------------------------------
+
+
+async def test_a_foods_search_words_round_trip(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    memory = await loaded(hass)
+    await memory.async_set_pack_choice(8, PackChoice.LEAST_LEFT_OVER)
+
+    assert memory.search_words(8) is None
+    await memory.async_set_search_words(8, "  loose\nbrown   onions ")
+    await memory.async_set_search_words(40, "x" * 250)
+
+    assert memory.search_words(8) == "loose brown onions"  # one line, as it is searched
+    assert memory.search_words(40) == "x" * 200
+    # Beside the pack choice, at every retailer, with or without a remembered product.
+    assert memory.get("fake", 8) is None
+    assert hass_storage[KEY]["data"]["foods"] == {
+        "8": {"pack_choice": "least_left_over", "search_words": "loose brown onions"},
+        "40": {"search_words": "x" * 200},
+    }
+
+    again = await loaded(hass)
+    assert again.search_words(8) == "loose brown onions"
+    assert again.pack_choice(8) == PackChoice.LEAST_LEFT_OVER
+
+    # Blanks or None clear them; clearing words that aren't there changes nothing.
+    await again.async_set_search_words(40, " \t ")
+    await again.async_set_search_words(8, None)
+    await again.async_set_search_words(99, None)
+    assert again.search_words(40) is None
+    assert again.search_words(8) is None
+    assert hass_storage[KEY]["data"]["foods"] == {"8": {"pack_choice": "least_left_over"}}
+
+
+async def test_search_words_it_cannot_read_are_skipped(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": STORAGE_VERSION,
+        "key": KEY,
+        "data": {
+            "foods": {
+                "1": {"search_words": "red onions"},
+                "2": {"search_words": 12},
+                "3": {"search_words": "  "},
+                "4": {"pack_choice": "dearest", "search_words": "milk"},
+                "five": {"search_words": "eggs"},
+            },
+        },
+    }
+
+    memory = await loaded(hass)
+
+    assert [memory.search_words(food_id) for food_id in (1, 2, 3, 4)] == [
+        "red onions", None, None, "milk",
+    ]
+    assert memory.pack_choices() == {}

@@ -217,6 +217,9 @@ class Memory:
     def pack_choice(self, food_id: int) -> PackChoice | None:
         return self.pack_choices.get(food_id)
 
+    def search_words(self, food_id: int) -> None:
+        return None
+
 
 def line(food: Food, need: float, unit: str | None = None) -> ShoppingLine:
     return ShoppingLine(

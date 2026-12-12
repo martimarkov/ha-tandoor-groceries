@@ -10,9 +10,10 @@ everything else.
 - **Remembered foods** are re-priced by product id. A product that is gone, out of stock or
   without a price is searched for instead, flagged "usual product unavailable". A fixed
   quantity rule wins over the pack count.
-- **Other foods** are searched for (5 candidates each), by the remembered search hint if there
-  is one, else the food's name. A failed query leaves its lines unmatched, with the reason; if
-  the whole search fails, the gateway's error is raised.
+- **Other foods** are searched for (5 candidates each), by the food's search words if it has
+  some (memory.py), else the remembered product's search hint if there is one, else the food's
+  name. A failed query leaves its lines unmatched, with the reason; if the whole search fails,
+  the gateway's error is raised.
 - **The pack choice** ("cheapest" or "least left over", matching.py) is the food's own, saved
   in the memory, else the basket's ``pack_choice``.
 - **Two foods on one product** become one line. When all their needs are in the same kind of
@@ -29,8 +30,8 @@ shows and approves: each line's product, quantity, unit price, flags and source,
 shopping line its food, unit, need, have and buy. Not kept: the Tandoor entries behind a line,
 and the other candidates a line could switch to.
 
-No Home Assistant imports: the memory is anything with ``get(retailer, food_id)`` and
-``pack_choice(food_id)``.
+No Home Assistant imports: the memory is anything with ``get(retailer, food_id)``,
+``pack_choice(food_id)`` and ``search_words(food_id)``.
 """
 
 from __future__ import annotations
@@ -439,16 +440,17 @@ async def async_build_proposal(
     for line in wanted:
         need = line_need(line)
         rec = remembered[line.food.id]
+        words = memory.search_words(line.food.id)
         if rec is not None:
             product = _available(looked_up.get(rec.product_uid))
             if product is not None:
                 fixed = rec.quantity if isinstance(rec.quantity, int) else None
-                found = match(product, need, rec.hint or line.food.name, quantity=fixed)
+                found = match(product, need, words or rec.hint or line.food.name, quantity=fixed)
                 parts.append(
                     _Part(line, need, found, "memory", fixed is not None, choices[line.food.id])
                 )
                 continue
-        text = (rec.hint if rec is not None and rec.hint else None) or line.food.name
+        text = words or (rec.hint if rec is not None and rec.hint else None) or line.food.name
         extra = frozenset({Flag.USUAL_UNAVAILABLE}) if rec is not None else frozenset()
         try:
             to_search.append((line, clean_query(text), rec is not None))

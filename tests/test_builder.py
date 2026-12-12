@@ -72,15 +72,20 @@ class Memory:
         self,
         records: dict[tuple[str, int], RememberedProduct] | None = None,
         pack_choices: dict[int, PackChoice] | None = None,
+        words: dict[int, str] | None = None,
     ) -> None:
         self.records = records or {}
         self.pack_choices = pack_choices or {}
+        self.words = words or {}
 
     def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
         return self.records.get((retailer, food_id))
 
     def pack_choice(self, food_id: int) -> PackChoice | None:
         return self.pack_choices.get(food_id)
+
+    def search_words(self, food_id: int) -> str | None:
+        return self.words.get(food_id)
 
 
 def remembered(uid: str, **kwargs: object) -> RememberedProduct:
@@ -253,6 +258,46 @@ async def test_the_remembered_hint_is_searched(gateway: FakeGateway, gw: Gateway
     assert products(proposal) == [("fake-red-onions-3", 1)]
     assert proposal.lines[0].query == "red onions"
     assert gateway.calls("/v1/search-batch")[0]["queries"] == ["red onions"]
+
+
+async def test_search_words_replace_the_name(gateway: FakeGateway, gw: GatewayClient) -> None:
+    memory = Memory(words={ONION.id: "red onions"})
+
+    proposal = await build(gw, [line(ONION, 3), line(MINCE, 500, "g")], memory)
+
+    assert products(proposal) == [("fake-red-onions-3", 1), ("fake-mince-500g", 1)]
+    assert proposal.lines[0].query == "red onions"
+    assert gateway.calls("/v1/search-batch")[0]["queries"] == ["red onions", "mince"]
+
+
+async def test_search_words_win_over_the_remembered_hint(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    gateway.products["fake-onions-3"]["in_stock"] = False
+    memory = Memory(
+        {("fake", ONION.id): remembered("fake-onions-3", hint="brown onions")},
+        words={ONION.id: "red onions"},
+    )
+
+    proposal = await build(gw, [line(ONION, 3)], memory)
+
+    assert products(proposal) == [("fake-red-onions-3", 1)]
+    assert proposal.lines[0].flags == {Flag.NEW, Flag.USUAL_UNAVAILABLE}
+    assert gateway.calls("/v1/search-batch")[0]["queries"] == ["red onions"]
+
+
+async def test_a_usable_remembered_product_is_not_searched_for(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = Memory(
+        {("fake", ONION.id): remembered("fake-onions-3")}, words={ONION.id: "red onions"}
+    )
+
+    proposal = await build(gw, [line(ONION, 3)], memory)
+
+    assert products(proposal) == [("fake-onions-3", 1)]
+    assert proposal.lines[0].source == "memory"
+    assert gateway.calls("/v1/search-batch") == []
 
 
 # -- search ---------------------------------------------------------------------------------------

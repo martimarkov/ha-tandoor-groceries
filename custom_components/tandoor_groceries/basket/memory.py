@@ -4,19 +4,25 @@ Kept in Home Assistant's storage (``.storage/tandoor_groceries.<entry id>.produc
 Home Assistant's backups include. It is keyed by retailer, then Tandoor food id:
 
     {"retailers": {"fake": {"8": {"product_uid": "fake-onion-loose", ...}}},
-     "foods": {"80": {"pack_choice": "least_left_over"}}}
+     "foods": {"80": {"pack_choice": "least_left_over"},
+               "8": {"search_words": "loose brown onions"}}}
 
 Each record holds the product id, name and size, the pack amount and unit read from them, the
 last price, whether Marti confirmed it, a quantity rule ("auto" or a fixed number of packs), a
 Pantry location for booking deliveries in, and a search hint such as "loose brown onions".
 
 ``foods`` holds per-food settings that hold at every retailer, whether or not a product is
-remembered: so far a food's own pack choice ("least left over" for fresh milk, say), which
-overrides the basket's (Marti's follow-up to answer 35). Data saved before it existed loads
-without it.
+remembered, each read on its own (data saved before one existed loads without it):
 
-Nothing writes products to it yet: the basket card (C1b) and approving a basket (C3) will call
-``remember``. The basket builder only reads it.
+- a food's own pack choice ("least left over" for fresh milk, say), which overrides the
+  basket's (Marti's follow-up to answer 35);
+- its search words (answers 33 and 40), searched instead of its name whenever it has no
+  usable remembered product. They win over a product record's older search hint, which keeps
+  working where no words are set.
+
+The basket card's actions (runner.py, C2) write it: a chosen or confirmed product is
+remembered as confirmed, "Forget" forgets it, and setting search words forgets the remembered
+product too. Approving a basket (C3) will remember its choices. The builder only reads it.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
+from ..gateway.api import clean_query
 from ..gateway.models import Product
 from .matching import PackChoice
 from .packs import parse_pack
@@ -155,6 +162,17 @@ class Remembered(Protocol):
     def pack_choice(self, food_id: int) -> PackChoice | None:
         """The food's own pack choice, if it overrides the basket's."""
 
+    def search_words(self, food_id: int) -> str | None:
+        """What to search for instead of the food's name, if anything."""
+
+
+def search_text(words: str | None) -> str | None:
+    """Search words as they are kept and sent: one line, at most 200 characters; None if blank."""
+    try:
+        return clean_query(words or "")
+    except ValueError:
+        return None
+
 
 class ProductMemory:
     """The product memory of one config entry."""
@@ -164,6 +182,7 @@ class ProductMemory:
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, storage_key(entry_id))
         self._records: dict[str, dict[int, RememberedProduct]] = {}
         self._pack_choices: dict[int, PackChoice] = {}
+        self._search_words: dict[int, str] = {}
         self._loaded = False
 
     async def async_load(self) -> None:
@@ -182,14 +201,25 @@ class ProductMemory:
                 except (KeyError, TypeError, ValueError):
                     continue
         choices: dict[int, PackChoice] = {}
+        search_words: dict[int, str] = {}
         settings = data.get("foods") if isinstance(data, dict) else None
-        for food_id, setting in (settings if isinstance(settings, dict) else {}).items():
+        for key, setting in (settings if isinstance(settings, dict) else {}).items():
             try:
-                choices[int(food_id)] = PackChoice(setting["pack_choice"])
-            except (KeyError, TypeError, ValueError):
+                food_id = int(key)
+            except (TypeError, ValueError):
                 continue
+            if not isinstance(setting, dict):
+                continue
+            try:
+                choices[food_id] = PackChoice(setting["pack_choice"])
+            except (KeyError, TypeError, ValueError):
+                pass
+            words = setting.get("search_words")
+            if isinstance(words, str) and (text := search_text(words)) is not None:
+                search_words[food_id] = text
         self._records = records
         self._pack_choices = choices
+        self._search_words = search_words
         self._loaded = True
 
     def get(self, retailer: str, food_id: int) -> RememberedProduct | None:
@@ -239,20 +269,46 @@ class ProductMemory:
             self._pack_choices[int(food_id)] = PackChoice(choice)
         await self._save()
 
+    def search_words(self, food_id: int) -> str | None:
+        """What to search for instead of the food's name, if anything."""
+        self._check_loaded()
+        return self._search_words.get(int(food_id))
+
+    async def async_set_search_words(self, food_id: int, words: str | None) -> None:
+        """Set the food's search words (at every retailer), or clear them with None or blanks.
+
+        They are kept as they are searched (``search_text``): one line, at most 200 characters.
+        """
+        self._check_loaded()
+        text = search_text(words)
+        if text is None:
+            if self._search_words.pop(int(food_id), None) is None:
+                return
+        elif self._search_words.get(int(food_id)) == text:
+            return
+        else:
+            self._search_words[int(food_id)] = text
+        await self._save()
+
     def _check_loaded(self) -> None:
         if not self._loaded:
             raise RuntimeError("ProductMemory.async_load() must run first")
 
     async def _save(self) -> None:
+        foods: dict[str, dict[str, str]] = {}
+        for food_id in sorted(set(self._pack_choices) | set(self._search_words)):
+            setting: dict[str, str] = {}
+            if (choice := self._pack_choices.get(food_id)) is not None:
+                setting["pack_choice"] = str(choice)
+            if (words := self._search_words.get(food_id)) is not None:
+                setting["search_words"] = words
+            foods[str(food_id)] = setting
         await self._store.async_save(
             {
                 "retailers": {
                     retailer: {str(food_id): rec.as_dict() for food_id, rec in foods.items()}
                     for retailer, foods in self._records.items()
                 },
-                "foods": {
-                    str(food_id): {"pack_choice": str(choice)}
-                    for food_id, choice in sorted(self._pack_choices.items())
-                },
+                "foods": foods,
             }
         )
