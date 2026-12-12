@@ -91,9 +91,10 @@ real trolley, books a slot or pays: the basket is built and priced only.
   - `sensor.groceries_basket_total`: the last basket's total in £, with the shop,
     slot, when it was built, the counts (lines, new, to check, left out, not
     found), the fingerprint's first 8 characters, and the lists `lines`,
-    `left_out` and `unmatched` for a Markdown card (not kept by the recorder);
-  - `sensor.groceries_basket_status`: idle, building, review or failed, with the
-    reason in plain words ("Sainsbury's needs a new login");
+    `left_out` and `unmatched` for templates (not kept by the recorder);
+  - `sensor.groceries_basket_status`: idle, building, review (something to
+    check), ready or failed, with the reason in plain words ("Sainsbury's needs a
+    new login");
   - `sensor.groceries_mode`: the lower of the option and the gateway's
     `GATEWAY_MAX_MODE`;
   - `sensor.groceries_<shop>_login`: each real shop's last login check (ok,
@@ -111,28 +112,52 @@ real trolley, books a slot or pays: the basket is built and priced only.
   `tandoor_groceries.set_pack_choice` gives one food its own pack choice
   (`cheapest`, `least_left_over`, or `default` for the option's), at every shop.
 
-A Markdown card for the last basket:
+### The basket card
+
+The integration brings its own dashboard card for checking the basket line by
+line. It is loaded on every dashboard by itself: there is no resource to add,
+and an update of the integration brings its new card. Add it with Add card →
+"Groceries basket", or in YAML:
 
 ```yaml
-type: markdown
-title: Basket
-content: |
-  {% set b = 'sensor.groceries_basket_total' %}
-  {% if state_attr(b, 'lines') is none %}No basket yet.{% else %}
-  ## £{{ states(b) }} at {{ state_attr(b, 'retailer') }}
-  {{ state_attr(b, 'slot') or 'No delivery slot chosen' }} · {{ state_attr(b, 'new_count') }} new,
-  {{ state_attr(b, 'flagged_count') }} to check
-  {% for l in state_attr(b, 'lines') %}
-  - {{ l.food }}: {{ l.qty }} × {{ l.product }}, £{{ '%.2f' | format(l.line_total) }}
-  {%- if 'new' in l.flags %} · new{% endif %}
-  {% endfor %}
-  {% for l in state_attr(b, 'left_out') %}{{ '**Left out:** ' if loop.first }}{{ l.food }}
-  ({{ l.reason | replace('_', ' ') }}){{ ', ' if not loop.last }}{% endfor %}
-
-  {% for l in state_attr(b, 'unmatched') %}{{ '**Not found:** ' if loop.first }}{{ l.food }}
-  {{- ', ' if not loop.last }}{% endfor %}
-  {% endif %}
+type: custom:groceries-basket-card
+entry_id: 01JEXAMPLE0000000000000000   # only with several Tandoor Groceries entries
 ```
+
+At the top: the shop, the delivery slot, the mode, the total, when the basket
+was built with its fingerprint, and "Ready" or how many things need a look. Then
+each line: the food, what is needed (and what the Pantry has), the product with
+its size and price, and badges (NEW, check units, usual product unavailable,
+check quantity and others). On a line:
+
+- **✓ Confirm**: the product is right. It is remembered for the food at that
+  shop, so it is no longer NEW.
+- **We have it**: the food is set on hand in Tandoor and its entries leave the
+  shopping list (as `have_it` above).
+- **Just this week**: the food is left out of this basket only.
+- **− 1 +**: the packs, for this basket only (1 to 20).
+- **Change…**: another of the products found (remembered for the next baskets
+  too), "Forget and search again", or search words to use instead of the food's
+  name from now on. Saving search words forgets the product and searches again
+  at once.
+- **Have enough**, on a food bought although the Pantry has it in other units.
+
+Foods not found have the search words field and "Just this week". Foods left
+out are listed with the reason; a food the Pantry has in other units can be
+bought anyway or marked "have enough", for this basket. While a basket is being
+built, while the connection to Home Assistant is down, and for a basket built by
+version 0.1, the buttons are off. An action that fails says why on its line.
+Approving the basket comes with the next version: until then nothing goes into
+a trolley.
+
+The card's buttons are actions, which automations can use too. Each takes the
+Tandoor `food_id` (and `config_entry_id` with several entries):
+`tandoor_groceries.confirm_line`, `choose_product` (`product_uid`),
+`forget_product`, `set_line_quantity` (`quantity`), `resolve_unit_mismatch`
+(`decision`: `buy_anyway` or `have_enough`), `drop_line`, `set_search_words`
+(`words`; empty: the food's name) and `have_it`. The card reads the basket
+through the websocket command `tandoor_groceries/basket/subscribe`, which sends
+the whole basket at once and again after every change.
 
 ## Setting it up
 
@@ -227,6 +252,12 @@ uv run python scripts/dev_ha.py build fake --slot fake-2026-12-12-18
 uv run python scripts/dev_ha.py pack-choice flour least_left_over   # or cheapest, default
 uv run python scripts/dev_ha.py basket                        # the Groceries device's entities
 ```
+
+The basket card works in the development Home Assistant too: add a dashboard
+with a `custom:groceries-basket-card` card. Its script comes straight from
+`custom_components/tandoor_groceries/frontend/`, but the browser keeps it under
+the integration's version, so after a change to it reload the page bypassing
+the browser's cache (a hard reload).
 
 - Its configuration is `dev/ha-config/configuration.yaml`, deliberately minimal:
   no `default_config` and nothing that searches for or talks to devices on the
