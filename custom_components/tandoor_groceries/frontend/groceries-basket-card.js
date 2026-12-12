@@ -230,6 +230,12 @@
     );
   }
 
+  /** A message as a sentence, with a full stop at its end. */
+  function sentence(text) {
+    const trimmed = String(text).trim();
+    return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  }
+
   function plural(count, one, many = `${one}s`) {
     return `${count} ${count === 1 ? one : many}`;
   }
@@ -429,13 +435,19 @@
             this._subscribing = undefined;
             this._failure = err || {};
             this._render();
-            if (RETRY_CODES.includes(this._failure.code)) {
+            if (RETRY_CODES.includes(this._failure.code) && !this._wrongEntry()) {
               const seconds = Math.min(60, 5 * 2 ** this._retries);
               this._retries += 1;
               this._retry = setTimeout(() => this._subscribe(), seconds * 1000);
             }
           },
         );
+    }
+
+    /** The card names an entry that doesn't exist: only its configuration can change that. */
+    _wrongEntry() {
+      const failure = this._failure;
+      return Boolean(failure && failure.code === "not_found" && this._config?.entry_id);
     }
 
     /** Stop the subscription (the card left the page, or its entry or connection changed). */
@@ -971,13 +983,18 @@
 
     _failureBanner() {
       const err = this._failure || {};
-      let text = err.message || "Can't read the basket.";
+      let text = sentence(err.message || "Can't read the basket");
       if (err.code === "unknown_command") {
         text = "Tandoor Groceries isn't loaded yet.";
       } else if (err.code === "invalid_format") {
         return (
-          `<div class="banner tone-error">${esc(text)}. Add <b>entry_id:</b> and the id of ` +
-          `the Tandoor Groceries entry to this card's configuration.</div>`
+          `<div class="banner tone-error"><span>${esc(text)} Add <b>entry_id:</b> and the id ` +
+          `of the Tandoor Groceries entry to this card's configuration.</span></div>`
+        );
+      } else if (this._wrongEntry()) {
+        return (
+          `<div class="banner tone-error"><span>${esc(text)} Check <b>entry_id:</b> in this ` +
+          `card's configuration.</span></div>`
         );
       }
       return `<div class="banner tone-warning">${esc(text)} Trying again…</div>`;
