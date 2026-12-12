@@ -37,6 +37,8 @@ SLOT = "select.groceries_delivery_slot"
 BUILD = "button.groceries_build_basket"
 
 THURSDAY = "Thu 10 Dec 08:00–09:00, £1.50"
+# The recorded list's foods the fake shop has, or the Pantry covers: nothing needs a look.
+FOUND_OR_COVERED = ("beef mince", "chopped tomatoes", "chicken breast", "onion")
 MINCE = {
     "food": "beef mince",
     "product": "Fake Beef Mince 5% Fat 500g",
@@ -108,7 +110,9 @@ async def reload(hass: HomeAssistant) -> None:
 async def test_before_the_first_build(hass: HomeAssistant) -> None:
     assert hass.states.get(TOTAL).state == STATE_UNKNOWN
     assert hass.states.get(STATUS).state == "idle"
-    assert hass.states.get(STATUS).attributes["options"] == ["idle", "building", "review", "failed"]
+    assert hass.states.get(STATUS).attributes["options"] == [
+        "idle", "building", "review", "ready", "failed",
+    ]
     retailer = hass.states.get(RETAILER)
     assert retailer.state == "fake"  # the options' default
     # Tesco and Ocado were never logged in on the gateway.
@@ -145,7 +149,7 @@ async def test_build_with_the_button(
         "built_at": "2026-12-08T20:00:00+00:00",
         "line_count": 2,
         "new_count": 2,
-        "flagged_count": 0,
+        "flagged_count": 7,  # 3 foods in units the Pantry doesn't match, 4 not found
         "left_out_count": 6,
         "unmatched_count": 4,
     }
@@ -202,6 +206,30 @@ async def test_the_pack_choice_option(
 
     line = data.gateway.basket.proposal.lines[0]
     assert line.pack_choice.value == "least_left_over"
+
+
+@pytest.mark.usefixtures("data")
+async def test_ready_when_nothing_needs_a_look(hass: HomeAssistant, tandoor: FakeTandoor) -> None:
+    """New products don't need a look; foods not found or in unmatched units do."""
+    await press(hass)
+    assert hass.states.get(STATUS).state == "review"  # 3 foods to check units, 4 not found
+
+    everything = list(tandoor.shopping)
+    tandoor.shopping[:] = [e for e in everything if e["food"]["name"] in FOUND_OR_COVERED]
+    await press(hass)
+
+    assert hass.states.get(STATUS).state == "ready"
+    attributes = hass.states.get(TOTAL).attributes
+    assert (attributes["line_count"], attributes["new_count"], attributes["flagged_count"]) == (
+        2, 2, 0,
+    )
+
+    await reload(hass)
+    assert hass.states.get(STATUS).state == "ready"
+
+    tandoor.shopping[:] = everything
+    await press(hass)
+    assert hass.states.get(STATUS).state == "review"
 
 
 async def test_status_while_building(hass: HomeAssistant, data: TandoorData) -> None:

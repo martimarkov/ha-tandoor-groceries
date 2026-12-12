@@ -201,7 +201,7 @@
             "name": "New products"
           },
           "flagged_count": {
-            "name": "Lines to check"
+            "name": "To check"
           },
           "left_out_count": {
             "name": "Left out"
@@ -228,7 +228,8 @@
         "state": {
           "idle": "Not built yet",
           "building": "Building",
-          "review": "Ready to review",
+          "review": "To check",
+          "ready": "Ready",
           "failed": "Failed"
         },
         "state_attributes": {

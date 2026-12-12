@@ -8,8 +8,10 @@
   when the shop changes and before each build. A slot read that fails leaves no slot, with the
   reason in ``slots_error``; a chosen slot that is no longer offered is dropped;
 - **the last basket** (``proposal``), when it was built, and **the status**: ``idle`` (none yet),
-  ``building``, ``review`` (built; C3 adds approving it) or ``failed``, with the error in plain
-  words ("Sainsbury's needs a new login").
+  ``building``, ``review`` (built, and something needs a look: ``Proposal.to_check``),
+  ``ready`` (built, nothing to check; new products don't count, as approving confirms them; C3
+  adds approving it) or ``failed``, with the error in plain words ("Sainsbury's needs a new
+  login").
 
 A build reads Tandoor's shopping list and Pantry again, then takes the lines the to-do list shows
 (shopping/items.py ``current_items``), the product memory, the shop, the slot and the options'
@@ -70,12 +72,20 @@ def storage_key(entry_id: str) -> str:
 
 
 class Status(StrEnum):
-    """Where the basket is (PLAN.md 5.4; C3 adds the states after review)."""
+    """Where the basket is (PLAN.md 5.4; C3 adds the states after ready)."""
 
     IDLE = "idle"
     BUILDING = "building"
     REVIEW = "review"
+    """Built, and something needs a look (``Proposal.needs_review``)."""
+    READY = "ready"
+    """Built, and nothing needs a look."""
     FAILED = "failed"
+
+
+def review_status(proposal: Proposal) -> Status:
+    """``review`` while something in the basket needs a look, else ``ready``."""
+    return Status.REVIEW if proposal.needs_review else Status.READY
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,11 +157,15 @@ def basket_lists(proposal: Proposal) -> dict[str, list[dict[str, Any]]]:
 
 
 def basket_counts(proposal: Proposal) -> dict[str, int]:
-    """How many lines; how many new (chosen by search), flagged otherwise, left out, unmatched."""
+    """How many lines; how many new (chosen by search), to check, left out and unmatched.
+
+    ``flagged_count`` is ``Proposal.to_check``: flagged lines (NEW doesn't count), "check units"
+    foods not decided yet, and foods not found. It is the count the status follows.
+    """
     return {
         "line_count": len(proposal.lines),
         "new_count": sum(Flag.NEW in line.flags for line in proposal.lines),
-        "flagged_count": sum(bool(line.flags - {Flag.NEW}) for line in proposal.lines),
+        "flagged_count": proposal.to_check,
         "left_out_count": len(proposal.left_out),
         "unmatched_count": len(proposal.unmatched),
     }
@@ -318,9 +332,9 @@ class BasketRunner:
             status = Status(data.get("status"))
         except ValueError:
             status = Status.IDLE
-        if status in (Status.BUILDING, Status.REVIEW, Status.IDLE):
-            # A build cut short by a restart: show the last basket, if any.
-            status = Status.REVIEW if self.proposal is not None else Status.IDLE
+        if status is not Status.FAILED:
+            # Also a build cut short by a restart: show the last basket, if any.
+            status = review_status(self.proposal) if self.proposal is not None else Status.IDLE
         self.status = status
         self.error = data.get("error") if status is Status.FAILED else None
 
@@ -451,7 +465,7 @@ class BasketRunner:
             self.proposal = proposal
             self.built_at = dt_util.now()
             self.slot_label = self.slot.label if self.slot else None
-            self.status, self.error = Status.REVIEW, None
+            self.status, self.error = review_status(proposal), None
             await self._save()
             self._changed()
             LOGGER.debug(

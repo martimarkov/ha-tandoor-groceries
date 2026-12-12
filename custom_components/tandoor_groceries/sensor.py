@@ -12,12 +12,12 @@
 
 - ``sensor.groceries_basket_total``: the basket's total in £, unknown before the first build.
   Its attributes say which shop and slot, when it was built, how many lines (and how many are
-  new, flagged, left out or unmatched) and the fingerprint's first 8 characters; and, for a
+  new, to check, left out or unmatched) and the fingerprint's first 8 characters; and, for a
   Markdown card, the lists ``lines`` (food, product, qty, line_total, flags, source),
   ``left_out`` (food, reason) and ``unmatched`` (food, reason, message). The recorder doesn't
   keep the three lists;
-- ``sensor.groceries_basket_status``: idle, building, review or failed, with the last failure
-  in plain words in ``error``.
+- ``sensor.groceries_basket_status``: idle, building, review (something to check), ready
+  (nothing to check) or failed, with the last failure in plain words in ``error``.
 
 And from the gateway's health (coordinator.py ``GatewayCoordinator``), unavailable while the
 gateway doesn't answer:
@@ -209,7 +209,7 @@ class BasketTotalSensor(_BasketSensor):
 
 
 class BasketStatusSensor(_BasketSensor):
-    """Where the basket is: idle, building, review or failed."""
+    """Where the basket is: idle, building, review, ready or failed."""
 
     _attr_device_class = SensorDeviceClass.ENUM
 

@@ -31,6 +31,8 @@
         "state": {
           "idle": "mdi:basket-outline",
           "building": "mdi:basket-fill",
+          "review": "mdi:basket-unfill",
+          "ready": "mdi:basket-check",
           "failed": "mdi:basket-remove-outline"
         }
       }

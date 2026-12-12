@@ -34,6 +34,7 @@ FLOUR = Food(id=40, name="flour")
 CHEDDAR = Food(id=51, name="cheddar")
 MATURE_CHEDDAR = Food(id=52, name="mature cheddar")
 GARLIC = Food(id=60, name="garlic")
+OLIVE_OIL = Food(id=62, name="olive oil")
 EGGS = Food(id=70, name="eggs")
 FREE_RANGE_EGGS = Food(id=71, name="free range eggs")
 MILK = Food(id=80, name="milk")
@@ -273,7 +274,7 @@ async def test_a_failed_query_leaves_its_line_unmatched(
     assert unmatched.reason == "search_failed"
     assert unmatched.message == "The shop is down."
     assert unmatched.error is not None and unmatched.error.kind == "outage"
-    assert proposal.flagged
+    assert proposal.needs_review
 
 
 async def test_when_the_whole_search_fails_the_build_fails(
@@ -318,6 +319,41 @@ async def test_one_query_per_food_and_hint(gateway: FakeGateway, gw: GatewayClie
     (flour,) = proposal.lines
     assert (flour.product_uid, flour.qty) == ("fake-plain-flour-1500g", 2)
     assert Flag.CHECK_QUANTITY in flour.flags
+
+
+# -- what needs a look --------------------------------------------------------------------------
+
+
+async def test_new_lines_alone_need_no_look(gateway: FakeGateway, gw: GatewayClient) -> None:
+    proposal = await build(gw, [line(MINCE, 500, "g"), line(ONION, 3, have=4)])
+
+    assert proposal.lines[0].flags == {Flag.NEW}
+    assert not proposal.lines[0].needs_review
+    assert proposal.to_check == 0
+    assert not proposal.needs_review
+
+
+async def test_what_needs_a_look(gateway: FakeGateway, gw: GatewayClient) -> None:
+    gateway.products["fake-olive-oil-500ml"]["in_stock"] = False  # only the 1 L bottle is left
+
+    proposal = await build(
+        gw,
+        [
+            line(OLIVE_OIL, 1, "l"),  # the 1 L bottle, whose stock the shop doesn't say
+            line(FLOUR, 1, "cup"),  # cups can't be counted against a bag
+            line(MINCE, 500, "g"),  # new, and nothing else
+            line(CHEDDAR, 1, check_units=True),  # one food in units the Pantry doesn't match,
+            line(CHEDDAR, 200, "g", check_units=True),  # on two lines
+            line(UNICORN, 1),  # one food not found,
+            line(UNICORN, 5, "g"),  # on two lines
+        ],
+    )
+
+    assert [(x.product_uid, x.needs_review) for x in proposal.lines] == [
+        ("fake-olive-oil-1l", True), ("fake-plain-flour-1500g", True), ("fake-mince-500g", False),
+    ]
+    assert proposal.to_check == 4  # two lines, one food to decide, one food not found
+    assert proposal.needs_review
 
 
 # -- merging --------------------------------------------------------------------------------------

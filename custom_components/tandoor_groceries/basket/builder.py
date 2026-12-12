@@ -64,6 +64,17 @@ from .memory import Remembered
 
 SEARCH_CANDIDATES = 5
 
+REVIEW_FLAGS = frozenset(
+    {
+        Flag.CHECK_QUANTITY,
+        Flag.MANY_PACKS,
+        Flag.USUAL_UNAVAILABLE,
+        Flag.STOCK_UNKNOWN,
+        Flag.SOLD_BY_WEIGHT,
+    }
+)
+"""The flags that need a look before approval. NEW doesn't: approving confirms new products."""
+
 type Source = Literal["memory", "search"]
 type LeftOutReason = Literal["ticked", "covered", "check_units"]
 type UnmatchedReason = Literal["search_failed", "nothing_found", "none_available"]
@@ -129,6 +140,11 @@ class ProposalLine:
         """What ``qty`` packs cost."""
         return self.unit_price * self.qty
 
+    @property
+    def needs_review(self) -> bool:
+        """A flag other than NEW is on it (``REVIEW_FLAGS``)."""
+        return bool(self.flags & REVIEW_FLAGS)
+
     def as_dict(self) -> dict[str, Any]:
         """The line as JSON (without its alternatives)."""
         return {
@@ -178,9 +194,22 @@ class Proposal:
         return self.fingerprint[:8]
 
     @property
-    def flagged(self) -> bool:
-        """Something needs a look before approval: a flagged line or an unmatched one."""
-        return bool(self.unmatched) or any(line.flags for line in self.lines)
+    def to_check(self) -> int:
+        """How many things need a look before approval (the one count of them).
+
+        Each line with a flag other than NEW, each food whose "check units" line is not decided
+        yet, and each food not found. NEW lines don't count: approving confirms them.
+        """
+        return (
+            sum(line.needs_review for line in self.lines)
+            + len({item.line.food.id for item in self.left_out if item.reason == "check_units"})
+            + len({item.line.food.id for item in self.unmatched})
+        )
+
+    @property
+    def needs_review(self) -> bool:
+        """Something needs a look before approval: the basket is "review", not "ready"."""
+        return self.to_check > 0
 
     def prepare_body(
         self, approval_id: str, mode: str, limit: Decimal | int | float

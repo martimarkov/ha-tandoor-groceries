@@ -91,7 +91,7 @@ async def test_build_basket_answers_the_basket(hass: HomeAssistant, gateway: Fak
         "short_fingerprint": fingerprint,
         "line_count": 2,
         "new_count": 2,
-        "flagged_count": 0,
+        "flagged_count": 7,
         "left_out_count": 6,
         "unmatched_count": 4,
         "lines": [MINCE, TOMATOES],
