@@ -514,6 +514,8 @@ class BasketRunner:
         finally:
             self._building = False
             self._on_hand_meanwhile.clear()
+            # Told once the build is over, so the basket can be changed again (``building``).
+            self._changed()
 
     async def _build(self, retailer: str | None, slot_id: str | None) -> Proposal:
         before = (self.status, self.error)
@@ -538,7 +540,6 @@ class BasketRunner:
         except ServiceValidationError:
             self.status, self.error = before
             await self._save()
-            self._changed()
             raise
         except (GatewayError, _Failed) as err:
             if isinstance(err, GatewayAuthError):
@@ -566,7 +567,6 @@ class BasketRunner:
         self.slot_label = self.slot.label if self.slot else None
         self.status, self.error = review_status(proposal), None
         await self._save()
-        self._changed()
         LOGGER.debug(
             "Built a basket at %s: %d lines, £%s, %s",
             self.retailer,
@@ -579,7 +579,6 @@ class BasketRunner:
     async def _failed(self, message: str) -> None:
         self.status, self.error = Status.FAILED, message
         await self._save()
-        self._changed()
 
     # -- changing the basket (the card's actions) ---------------------------------------------
 

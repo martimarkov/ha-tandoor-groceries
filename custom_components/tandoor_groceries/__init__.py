@@ -19,8 +19,10 @@ Setting up a config entry:
 7. checks now and every hour, raising or clearing a notice (issues.py), for Tandoor's own Home
    Assistant connector, and for the user's "add to on hand when ticked" setting.
 
-The actions (services.py) are registered once, in ``async_setup``. Removing the config entry
-also deletes its on-hand list, its product memory and its basket.
+The actions (services.py) and the basket card's websocket command (websocket.py) are
+registered once, in ``async_setup``. The card hears of every change to the basket, of each read
+of the gateway's health (the mode), and of the entry being set up again. Removing the config
+entry also deletes its on-hand list, its product memory and its basket.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_time_change,
     async_track_time_interval,
@@ -41,7 +44,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .basket.memory import ProductMemory
 from .basket.memory import storage_key as products_key
-from .basket.runner import BasketRunner
+from .basket.runner import BasketRunner, basket_signal
 from .basket.runner import storage_key as basket_key
 from .const import (
     CONF_GATEWAY_TOKEN,
@@ -68,6 +71,7 @@ from .onhand import OnHandStore, async_sync_on_hand
 from .options import GroceriesOptions
 from .services import async_setup_services
 from .tandoor.api import TandoorAuthError, TandoorClient, TandoorError
+from .websocket import async_setup_websocket
 from .writer import ShoppingWriter
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.TODO]
@@ -78,8 +82,9 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the integration's actions."""
+    """Register the integration's actions and the basket card's websocket command."""
     async_setup_services(hass)
+    async_setup_websocket(hass)
     return True
 
 
@@ -138,6 +143,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         await gateway.basket.async_load()
         platforms += GATEWAY_PLATFORMS
 
+        @callback
+        def health_read() -> None:
+            """The mode on the basket card follows the gateway's cap."""
+            async_dispatcher_send(hass, basket_signal(entry.entry_id))
+
+        entry.async_on_unload(gateway_coordinator.async_add_listener(health_read))
+
     # The writer acts only on the items the list shows now (shown_items), also when the to-do
     # list is disabled and an action asks for the change.
     writer = ShoppingWriter(hass, entry, lambda: shown_items(entry))
@@ -184,6 +196,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
             hass, hourly_checks, HOURLY_CHECKS_INTERVAL, cancel_on_shutdown=True
         )
     )
+
+    # A basket card that subscribed before (or during a reload) gets the basket now.
+    async_dispatcher_send(hass, basket_signal(entry.entry_id))
 
 
 def _basket(
