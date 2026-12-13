@@ -313,9 +313,19 @@ reload the page bypassing the browser's cache (a hard reload).
   (`http://127.0.0.1:8080` becomes `http://host.docker.internal:8080`).
 - `add-tandoor` and `reauth` read the test users' tokens from MealSwipe's local
   Tandoor (`TANDOOR_TOKENS_FILE` overrides the path) or take `--token-file`.
-- There is no recorder, so the web page's history and logbook are empty, and the
-  browser's console shows one "Unknown command" for `recorder/info`. That is
-  expected here.
+- There is no recorder, so the web page's history and logbook are empty. The page
+  asks for `recorder/info` anyway; Home Assistant's log then has an info line
+  "Received unknown command: recorder/info" for each page load, and the browser
+  console shows no error. That is expected here.
+- The real web page loads in headless Chromium with this setup (checked with
+  Playwright). To script it: open `/`, fill the login form with the dev login
+  (`.dev-login.json`), and wait for the URL `/home/overview` rather than for a fixed
+  time (the page fetches its code in pieces, so a few `net::ERR_ABORTED` requests
+  at navigation time are normal). The logged-in page's
+  `document.querySelector("home-assistant").hass` is the real `hass` object:
+  `hass.callWS({type: "lovelace/dashboards/create", ...})` and `lovelace/config/save`
+  make a dashboard with a `custom:groceries-basket-card` card, and the card then
+  gets that real `hass`, so no stand-in is needed.
 - Onboarding turns off the built-in Marketplace (HACS), which otherwise downloads
   its catalogue (about 6 MB) from GitHub.
 
