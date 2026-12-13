@@ -16,19 +16,23 @@ reload or a restart, so a card that subscribed before the entry was set up gets 
 event is sent only when something in it changed. After the entry is unloaded, nothing more is
 sent until it is set up again.
 
-**The event**, version 1. Amounts and money are numbers (money in pounds), times are ISO 8601,
-and anything unknown is null. Fields may be added; a change that breaks the card raises
-``version``.
+**The event**, version 2. C3 added the approval states and the fields under "Approving"; every
+field of version 1 is still there, with the same meaning. Amounts and money are numbers (money in
+pounds), times are ISO 8601, and anything unknown is null. Fields may be added; a change that
+breaks the card raises ``version``.
 
-- ``version``: 1.
+- ``version``: 2.
 - ``entry_id``: the config entry.
 - ``available``: false while the entry isn't set up, or has no gateway. Every field after it is
   then null, false, 0 or empty.
-- ``status``: ``idle``, ``building``, ``review`` (something needs a look), ``ready`` or
-  ``failed``, as ``sensor.groceries_basket_status``.
+- ``status``: ``idle``, ``building``, ``review`` (something needs a look), ``ready``,
+  ``failed``, and after Approve ``approved``, ``filling``, ``dry_run_done``,
+  ``needs_reapproval``, ``blocked``, ``cancelled`` or ``expired``, as
+  ``sensor.groceries_basket_status``.
 - ``error``: why the last build failed, in plain words; else null.
 - ``editable``: the card's actions can change the basket now: there is one, built by this
-  version (a basket built by 0.1 can't be changed), and no build is running.
+  version (a basket built by 0.1 can't be changed), no build is running, it wasn't cancelled or
+  expired, and it isn't being approved.
 - ``retailer``, ``shop``: the basket's shop, its id and name. Without a basket: the shop the
   next one is built for.
 - ``slot_id``, ``slot``: the basket's delivery slot, and its label when it was built. Without a
@@ -48,6 +52,29 @@ and anything unknown is null. Fields may be added; a change that breaks the card
   ``reason`` (``search_failed``, ``nothing_found`` or ``none_available``), ``message`` (in
   plain words), ``query`` (what was searched) and ``flags`` (``usual_unavailable`` when the
   remembered product had gone too).
+
+**Approving** (version 2). Money is in pounds.
+
+- ``limit``: the spending limit from the options. ``delivery``: the basket's slot price, null
+  for no slot or a slot without a price. ``spend``: the goods plus the delivery charge, null
+  without a basket. ``over_by``: how far ``spend`` is over ``limit``, 0 when it isn't, null
+  without a basket.
+- ``can_approve``: Approve would be accepted now, from anyone on the approvers list. When false,
+  ``approve_reason`` says why, by the key of the refusal (strings.json "exceptions"):
+  ``build_running``, ``no_basket``, ``basket_closed``, ``approval_running``, ``basket_outdated``,
+  ``no_approvers``, ``needs_a_look``, ``already_approved``, ``not_ready``, ``empty_basket``,
+  ``slot_price_unknown`` or ``over_limit``; else null.
+- ``approvers``: the user ids that may approve and cancel (the card shows the buttons to them).
+- ``approval``: null before Approve and after a new build; else ``{id, approver, approver_name,
+  approved_at, expires_at, message}``: who approved, when, when it runs out, and in plain words
+  why it needs approving again, is blocked or failed (else null). It stays, with the status
+  ``cancelled`` or ``expired``, until the next build.
+- ``result``: null until a dry run answered; else the dry run's answer: ``summary`` ("Would fill
+  23 items, £64.20, and book ..."), ``items`` and ``lines`` it would fill, ``total`` (the goods at
+  today's prices), ``approved_total``, ``delivery``, ``spend`` (``total`` plus ``delivery``),
+  ``difference`` and ``drift_pct`` (from the approved total), ``reasons`` (``drift`` over 10%,
+  ``missing``, ``price_unknown``, ``over_limit``), ``moved`` (lines that moved over 25%) and
+  ``missing`` (lines that can't be bought now), the lists as the gateway gives them.
 
 A *need* is one shopping line: ``food_id``; ``food`` (its name); ``unit``; ``need`` (what the
 list asks for), ``have`` (what the Pantry holds, taken off) and ``buy`` (what is left), all in
@@ -100,7 +127,7 @@ from .options import GroceriesOptions, effective_mode
 from .shopping.merge import ShoppingLine
 
 SUBSCRIBE = f"{DOMAIN}/basket/subscribe"
-MESSAGE_VERSION = 1
+MESSAGE_VERSION = 2
 
 _NO_COUNTS = {"lines": 0, "new": 0, "to_check": 0, "left_out": 0, "unmatched": 0}
 
@@ -205,6 +232,7 @@ def basket_message(entry: TandoorConfigEntry) -> dict[str, Any]:
             "lines": [],
             "left_out": [],
             "unmatched": [],
+            **_approving(None),
         }
     runner = gateway.basket
     proposal = runner.proposal
@@ -215,7 +243,7 @@ def basket_message(entry: TandoorConfigEntry) -> dict[str, Any]:
         "available": True,
         "status": runner.status.value,
         "error": runner.error,
-        "editable": proposal is not None and proposal.editable and not runner.building,
+        "editable": runner.editable,
         "retailer": retailer,
         "shop": runner.shop(retailer),
         "slot_id": slot_id,
@@ -228,6 +256,64 @@ def basket_message(entry: TandoorConfigEntry) -> dict[str, Any]:
         else None,
         "counts": _counts(proposal) if proposal is not None else dict(_NO_COUNTS),
         **_lists(proposal, gateway.memory.search_words),
+        **_approving(runner),
+    }
+
+
+def _approving(runner: BasketRunner | None) -> dict[str, Any]:
+    """The event's fields about approving (``limit`` to ``result``)."""
+    if runner is None:
+        return {
+            "limit": None,
+            "delivery": None,
+            "spend": None,
+            "over_by": None,
+            "can_approve": False,
+            "approve_reason": None,
+            "approvers": [],
+            "approval": None,
+            "result": None,
+        }
+    proposal = runner.proposal
+    refusal = runner.approve_refusal()
+    approval = runner.approval
+    result = approval.result if approval is not None else None
+    return {
+        "limit": _number(runner.limit),
+        "delivery": _number(proposal.slot_price) if proposal is not None else None,
+        "spend": _number(proposal.spend) if proposal is not None else None,
+        "over_by": _number(max(proposal.spend - runner.limit, Decimal(0)))
+        if proposal is not None
+        else None,
+        "can_approve": refusal is None,
+        "approve_reason": refusal.key if refusal is not None else None,
+        "approvers": [approver.user_id for approver in runner.approvers],
+        "approval": {
+            "id": approval.approval_id,
+            "approver": approval.approver,
+            "approver_name": approval.approver_name,
+            "approved_at": approval.approved_at.isoformat(),
+            "expires_at": approval.expires_at.isoformat(),
+            "message": approval.message,
+        }
+        if approval is not None
+        else None,
+        "result": {
+            "summary": result.summary,
+            "items": result.items,
+            "lines": result.lines,
+            "total": _number(result.total),
+            "approved_total": _number(result.approved_total),
+            "delivery": _number(result.delivery),
+            "spend": _number(result.spend),
+            "difference": _number(result.difference),
+            "drift_pct": _number(result.drift_pct),
+            "reasons": list(result.reasons),
+            "moved": [dict(item) for item in result.moved],
+            "missing": [dict(item) for item in result.missing],
+        }
+        if result is not None
+        else None,
     }
 
 

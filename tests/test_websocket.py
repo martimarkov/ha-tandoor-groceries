@@ -84,9 +84,23 @@ def header(basket: dict[str, Any]) -> dict[str, Any]:
             if key not in ("lines", "left_out", "unmatched")}
 
 
+NOT_APPROVING = {
+    "limit": None,
+    "delivery": None,
+    "spend": None,
+    "over_by": None,
+    "can_approve": False,
+    "approve_reason": None,
+    "approvers": [],
+    "approval": None,
+    "result": None,
+}
+
+
 def unavailable(entry_id: str) -> dict[str, Any]:
     return {
-        "version": 1,
+        **NOT_APPROVING,
+        "version": 2,
         "entry_id": entry_id,
         "available": False,
         "status": None,
@@ -156,7 +170,7 @@ async def test_the_first_message_is_the_whole_basket(
     basket = await event(await subscribe(hass, hass_ws_client))
 
     assert header(basket) == {
-        "version": 1,
+        "version": 2,
         "entry_id": the_entry(hass).entry_id,
         "available": True,
         "status": "review",
@@ -171,6 +185,16 @@ async def test_the_first_message_is_the_whole_basket(
         "fingerprint": hass.states.get(TOTAL).attributes["short_fingerprint"],
         "built_at": "2026-12-08T20:00:00+00:00",
         "counts": {"lines": 2, "new": 2, "to_check": 7, "left_out": 6, "unmatched": 4},
+        # No approvers are set in this entry's options, so nobody can approve.
+        "limit": 120.0,
+        "delivery": 1.5,
+        "spend": 6.59,
+        "over_by": 0.0,
+        "can_approve": False,
+        "approve_reason": "no_approvers",
+        "approvers": [],
+        "approval": None,
+        "result": None,
     }
     assert basket["lines"][0] == {
         "food_ids": [MINCE],
@@ -232,6 +256,8 @@ async def test_a_message_after_each_change(
     first = await event(client)
     assert header(first) == {
         **header(unavailable(the_entry(hass).entry_id)),
+        "limit": 120.0,
+        "approve_reason": "no_basket",
         "available": True,
         "status": "idle",
         "retailer": "fake",
