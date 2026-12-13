@@ -1,6 +1,7 @@
 {
   "domain": "tandoor_groceries",
   "name": "Tandoor Groceries",
+  "after_dependencies": ["mobile_app"],
   "codeowners": ["@martimarkov"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "websocket_api"],

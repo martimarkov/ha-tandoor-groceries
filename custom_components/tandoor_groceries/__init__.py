@@ -74,6 +74,7 @@ from .coordinator import (
 )
 from .gateway.api import GatewayClient
 from .issues import async_check_add_onhand, async_check_connector
+from .notify import async_setup_notifications
 from .onhand import OnHandStore, async_sync_on_hand
 from .options import GroceriesOptions
 from .services import async_setup_services
@@ -165,6 +166,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
         )
         await gateway.basket.async_load()
         entry.async_on_unload(gateway.basket.async_stop)
+        entry.async_on_unload(
+            async_setup_notifications(
+                hass,
+                gateway.basket,
+                entry.entry_id,
+                lambda coro, name: entry.async_create_background_task(hass, coro, name),
+            )
+        )
         platforms += GATEWAY_PLATFORMS
 
         @callback
