@@ -70,7 +70,8 @@ Tandoor's Pantry already holds, and (later) builds a supermarket basket from it.
 
 These need the groceries gateway (the `swanyard` branch of the open-supermarkets
 fork), added at setup or later with Reconfigure. Nothing here puts anything in a
-real trolley, books a slot or pays: the basket is built and priced only.
+real trolley, books a slot or pays: the basket is built and priced, and approving
+it runs a dry run, which writes nothing.
 
 - **Setup:** after Tandoor, a second step asks for the gateway's address and
   token, checked against its `/v1/health` (which never contacts a shop). Leave
@@ -81,7 +82,12 @@ real trolley, books a slot or pays: the basket is built and priced only.
 - **Options** (only with a gateway): the mode (Dry run, Fill trolley or Book slot;
   only Dry run is used so far), the shop the basket is built for (the gateway's
   pretend `fake` shop by default), and how packs are chosen (Cheapest, the
-  default, or Least left over).
+  default, or Least left over). Three more are about approving: the spending
+  **limit** (goods plus the slot's delivery charge, £120 by default), how many
+  **minutes an approval stays valid** (30), and the **approvers**, the Home
+  Assistant users who may approve and cancel a basket (nobody by default, so
+  nobody can approve until you choose them). Each approver can also be given the
+  notify service of their phone.
 - **Which shops are offered:** the shop option, the shop select and
   `build_basket` offer only the shops the gateway has switched on that have had
   a login there (expired counts; never logged in, or not checked yet since the
@@ -93,7 +99,8 @@ real trolley, books a slot or pays: the basket is built and priced only.
     found), the fingerprint's first 8 characters, and the lists `lines`,
     `left_out` and `unmatched` for templates (not kept by the recorder);
   - `sensor.groceries_basket_status`: idle, building, review (something to
-    check), ready or failed, with the reason in plain words ("Sainsbury's needs a
+    check), ready or failed, and after Approve approved, filling, dry_run_done,
+    needs_reapproval, blocked, cancelled or expired, with the reason in plain words ("Sainsbury's needs a
     new login");
   - `sensor.groceries_mode`: the lower of the option and the gateway's
     `GATEWAY_MAX_MODE`;
@@ -124,8 +131,9 @@ type: custom:groceries-basket-card
 entry_id: 01JEXAMPLE0000000000000000   # only with several Tandoor Groceries entries
 ```
 
-At the top: the shop, the delivery slot, the mode, the total, when the basket
-was built with its fingerprint, and "Ready" or how many things need a look. Then
+At the top: the shop, the delivery slot, the mode, the total, what is spent
+against the limit (the goods plus the delivery charge, red when over), when the
+basket was built with its fingerprint, and "Ready" or how many things need a look. Then
 each line: the food, what is needed (and what the Pantry has), the product with
 its size and price, and badges (NEW, check units, usual product unavailable,
 check quantity and others). On a line:
@@ -147,8 +155,34 @@ out are listed with the reason; a food the Pantry has in other units can be
 bought anyway or marked "have enough", for this basket. While a basket is being
 built, while the connection to Home Assistant is down, and for a basket built by
 version 0.1, the buttons are off. An action that fails says why on its line.
-Approving the basket comes with the next version: until then nothing goes into
-a trolley.
+
+**Approve and Cancel** are at the bottom, for the approvers only (anyone else is
+told only an approver can approve). **Approve** asks first, then sends the
+basket's fingerprint, so a basket that changed meanwhile is refused. It is shown
+only when the basket can be approved; otherwise the card says why in plain
+words: over the limit ("£8.30 over your £120.00 limit"), lines marked for review,
+a delivery slot without a price, nobody chosen as approver, a build running, and
+so on. In Dry run mode, approving does one thing: the gateway checks today's
+prices and stock against what was approved, and nothing is bought or put in a
+trolley. A panel above the lines then says what came of it:
+
+- **Checking prices** (approved, filling): the dry run is under way; the buttons
+  are off, and the approval's expiry counts down.
+- **Dry run done:** "Dry run: would fill 23 items, £64.20, and book Thu 11 Dec
+  18:00–19:00, £1.50. Nothing was bought." with who approved, when the approval
+  runs out, and any prices that moved.
+- **Approve again** (needs re-approval): prices moved more than 10%, a line can't
+  be bought now, a price is unknown, or the total is now over the limit. The
+  lines that moved are listed. Build the basket again, check it, approve again.
+- **Blocked:** the shop's trolley isn't empty, or an order is being amended.
+  Nothing was written; fix it in the shop, then build again.
+- **Failed, cancelled, expired:** said in plain words, with what to do next
+  (build the basket again). An approval that isn't used runs out after the
+  options' minutes.
+
+**Cancel** also asks first. It gives the basket up: nothing is bought, and the
+next build starts without the choices made on this one. Refusals from
+`approve_basket` and `cancel_basket` are shown beside the buttons.
 
 The card's buttons are actions, which automations can use too. Each takes the
 Tandoor `food_id` (and `config_entry_id` with several entries):
