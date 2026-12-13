@@ -20,6 +20,14 @@ The basket's options, shown only when a gateway is set (``GroceriesOptions``):
 - ``pack_choice``: "cheapest" (the default) or "least_left_over" (answer 35). A food's own
   choice, saved with ``tandoor_groceries.set_pack_choice``, wins over it.
 
+And the approval's (PLAN.md 5.6):
+
+- ``limit``: what goods plus the slot's delivery charge may come to, in pounds; £120 by default;
+- ``approvers``: the Home Assistant users who may approve or cancel a basket, each ``{user_id,
+  notify}`` with the name of their phone's notify service (``mobile_app_...``, without the
+  ``notify.``) or None; nobody by default, so nobody can approve until the options name them;
+- ``approval_expiry``: how many minutes an approval stays valid after the Approve tap; 30.
+
 A value that isn't one of these (an older or hand-edited entry) reads as the default.
 """
 
@@ -27,19 +35,32 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .basket.matching import PackChoice
 from .const import (
+    CONF_APPROVAL_EXPIRY,
+    CONF_APPROVERS,
     CONF_COUNT_UNIT,
     CONF_COUNTED_LOCATIONS,
     CONF_DEFAULT_LOCATION,
+    CONF_LIMIT,
     CONF_MODE,
+    CONF_NOTIFY,
     CONF_PACK_CHOICE,
     CONF_RETAILER,
+    CONF_USER,
     COUNT_UNIT,
+    DEFAULT_APPROVAL_EXPIRY,
+    DEFAULT_LIMIT,
     FAKE_RETAILER,
     GATEWAY_MODES,
+    MAX_APPROVAL_EXPIRY,
+    MAX_APPROVERS,
+    MAX_LIMIT,
+    MIN_APPROVAL_EXPIRY,
+    MIN_LIMIT,
     MODES,
 )
 
@@ -77,12 +98,64 @@ def effective_mode(mode: str, mode_cap: str | None) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Approver:
+    """A Home Assistant user who may approve the basket, and their phone's notify service."""
+
+    user_id: str
+    notify: str | None = None
+    """The notify service's name without ``notify.``; None for an approver with no phone."""
+
+    def as_dict(self) -> dict[str, str | None]:
+        """As the options save it."""
+        return {CONF_USER: self.user_id, CONF_NOTIFY: self.notify}
+
+
+def notify_name(value: Any) -> str | None:
+    """A notify service's name without the ``notify.`` in front; None for nothing."""
+    text = " ".join(str(value or "").split())
+    return text.removeprefix("notify.") or None
+
+
+def _approvers(value: Any) -> tuple[Approver, ...]:
+    """The saved approvers; anything that doesn't fit, or a user named twice, is left out."""
+    found: dict[str, Approver] = {}
+    for item in value if isinstance(value, list | tuple) else ():
+        if not isinstance(item, Mapping):
+            continue
+        user_id = item.get(CONF_USER)
+        if isinstance(user_id, str) and user_id and user_id not in found:
+            found[user_id] = Approver(user_id, notify_name(item.get(CONF_NOTIFY)))
+    return tuple(found.values())[:MAX_APPROVERS]
+
+
+def _limit(value: Any) -> Decimal:
+    try:
+        limit = Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return Decimal(DEFAULT_LIMIT)
+    return limit if MIN_LIMIT <= limit <= MAX_LIMIT else Decimal(DEFAULT_LIMIT)
+
+
+def _expiry(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return DEFAULT_APPROVAL_EXPIRY
+    minutes = int(value)
+    return minutes if MIN_APPROVAL_EXPIRY <= minutes <= MAX_APPROVAL_EXPIRY else (
+        DEFAULT_APPROVAL_EXPIRY
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class GroceriesOptions:
     """The basket options of one config entry, with their defaults filled in."""
 
     mode: str = "dry"
     retailer: str = FAKE_RETAILER
     pack_choice: PackChoice = PackChoice.CHEAPEST
+    limit: Decimal = Decimal(DEFAULT_LIMIT)
+    approvers: tuple[Approver, ...] = ()
+    approval_expiry: int = DEFAULT_APPROVAL_EXPIRY
+    """Minutes an approval stays valid, from the Approve tap."""
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any]) -> GroceriesOptions:
@@ -97,12 +170,18 @@ class GroceriesOptions:
             mode=mode if mode in MODES else "dry",
             retailer=retailer if isinstance(retailer, str) and retailer else FAKE_RETAILER,
             pack_choice=pack_choice,
+            limit=_limit(options.get(CONF_LIMIT, DEFAULT_LIMIT)),
+            approvers=_approvers(options.get(CONF_APPROVERS)),
+            approval_expiry=_expiry(options.get(CONF_APPROVAL_EXPIRY)),
         )
 
-    def as_options(self) -> dict[str, str]:
+    def as_options(self) -> dict[str, Any]:
         """The options' keys and values, as the options flow saves them."""
         return {
             CONF_MODE: self.mode,
             CONF_RETAILER: self.retailer,
             CONF_PACK_CHOICE: self.pack_choice.value,
+            CONF_LIMIT: float(self.limit),
+            CONF_APPROVERS: [approver.as_dict() for approver in self.approvers],
+            CONF_APPROVAL_EXPIRY: self.approval_expiry,
         }

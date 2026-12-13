@@ -37,7 +37,12 @@ numbers. The units and places come from what the integration last read, so the o
 the entry to be running.
 
 With a gateway set, the options also hold the basket's mode, shop and pack choice
-(options.py ``GroceriesOptions``). The shops are the ones the gateway's health answer lists as
+(options.py ``GroceriesOptions``), and what approving it needs (PLAN.md 5.6): the spending
+limit, how many minutes an approval stays valid, and the Home Assistant users who may approve
+(up to ``MAX_APPROVERS``). Choosing approvers opens a second form, a notify service for each
+(``mobile_app_...``, picked from the ones Home Assistant has or typed in; it may be left
+empty for an approver who has no phone). Saving with nobody chosen clears the approvers.
+The basket's other options are the mode, shop and pack choice. The shops are the ones the gateway's health answer lists as
 switched on that have had a login there, and the fake shop (gateway/models.py
 ``listed_retailers``); the saved shop stays offered while it is switched on. If the gateway
 doesn't answer, only the saved shop and the fake shop are offered. Without a gateway these keys
@@ -77,14 +82,19 @@ from yarl import URL
 
 from .basket.matching import PackChoice
 from .const import (
+    CONF_APPROVAL_EXPIRY,
+    CONF_APPROVERS,
     CONF_COUNT_UNIT,
     CONF_COUNTED_LOCATIONS,
     CONF_DEFAULT_LOCATION,
     CONF_GATEWAY_TOKEN,
     CONF_GATEWAY_URL,
+    CONF_LIMIT,
     CONF_MODE,
+    CONF_NOTIFY,
     CONF_PACK_CHOICE,
     CONF_RETAILER,
+    CONF_USER,
     CONF_USER_ID,
     CONF_USERNAME,
     DEFAULT_GATEWAY_URL,
@@ -93,14 +103,19 @@ from .const import (
     DOMAIN,
     FAKE_RETAILER,
     LOGGER,
+    MAX_APPROVAL_EXPIRY,
+    MAX_APPROVERS,
+    MAX_LIMIT,
     MAX_SCAN_INTERVAL,
+    MIN_APPROVAL_EXPIRY,
+    MIN_LIMIT,
     MIN_SCAN_INTERVAL,
     MODES,
     REAUTH_GATEWAY,
 )
 from .gateway.api import GatewayAuthError, GatewayClient, GatewayError
 from .gateway.models import Health, listed_retailers
-from .options import GroceriesOptions, PantryOptions
+from .options import GroceriesOptions, PantryOptions, notify_name
 from .tandoor.api import (
     TandoorAuthError,
     TandoorClient,
@@ -489,11 +504,15 @@ async def _retailer_choices(hass: HomeAssistant, entry: ConfigEntry, saved: str)
     return choices or {saved: saved} | {FAKE_RETAILER: "Fake shop"}
 
 
-def _groceries_schema(current: GroceriesOptions, retailers: Mapping[str, str]) -> dict:
+def _groceries_schema(
+    current: GroceriesOptions, retailers: Mapping[str, str], users: Mapping[str, str]
+) -> dict:
     """The basket options' fields, for an entry with a gateway.
 
-    A saved shop the gateway has since switched off isn't offered; the first one listed is.
+    A saved shop the gateway has since switched off isn't offered; the first one listed is. A
+    saved approver who is no longer a user (or is inactive) isn't suggested.
     """
+    approvers = [a.user_id for a in current.approvers if a.user_id in users]
     retailer = current.retailer if current.retailer in retailers else next(iter(retailers))
     return {
         probatio.Required(CONF_MODE, default=current.mode): SelectSelector(
@@ -516,11 +535,57 @@ def _groceries_schema(current: GroceriesOptions, retailers: Mapping[str, str]) -
                 mode=SelectSelectorMode.LIST,
             )
         ),
+        probatio.Required(CONF_LIMIT, default=float(current.limit)): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_LIMIT,
+                max=MAX_LIMIT,
+                step=0.01,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="£",
+            )
+        ),
+        probatio.Required(CONF_APPROVAL_EXPIRY, default=current.approval_expiry): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_APPROVAL_EXPIRY,
+                max=MAX_APPROVAL_EXPIRY,
+                step=1,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="min",
+            )
+        ),
+        probatio.Optional(
+            CONF_APPROVERS, description={"suggested_value": approvers}
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=[SelectOptionDict(value=uid, label=name) for uid, name in users.items()],
+                multiple=True,
+                mode=SelectSelectorMode.LIST,
+            )
+        ),
     }
+
+
+def notify_field(position: int) -> str:
+    """The name of the form field for the ``position``-th approver's notify service (from 1)."""
+    return f"notify_{position}"
 
 
 class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
     """Options: poll interval, count unit, Pantry places and the basket's. Saving reloads."""
+
+    def __init__(self) -> None:
+        """Hold what the first form saved while the approvers' form is open."""
+        self._saved: dict[str, Any] = {}
+        self._approvers: list[str] = []
+
+    async def _users(self) -> dict[str, str]:
+        """The Home Assistant users who can approve: active, and not a system user."""
+        users = await self.hass.auth.async_get_users()
+        return {
+            user.id: user.name or user.id
+            for user in users
+            if user.is_active and not user.system_generated
+        }
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -543,19 +608,27 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                 errors[CONF_COUNT_UNIT] = "count_unit_empty"
             else:
                 default = user_input.get(CONF_DEFAULT_LOCATION)
+                chosen: list[str] = []
                 if has_gateway:
-                    groceries = GroceriesOptions.from_options(user_input)
-                return self.async_create_entry(
-                    data={
-                        CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
-                        CONF_COUNT_UNIT: count_unit,
-                        CONF_DEFAULT_LOCATION: int(default) if default else None,
-                        CONF_COUNTED_LOCATIONS: sorted(
-                            int(place) for place in user_input.get(CONF_COUNTED_LOCATIONS) or ()
-                        ),
-                        **groceries.as_options(),
-                    }
-                )
+                    chosen = list(dict.fromkeys(user_input.get(CONF_APPROVERS) or ()))
+                    chosen = chosen[:MAX_APPROVERS]
+                    # The approvers are chosen here and given their phones on the next form.
+                    groceries = GroceriesOptions.from_options(
+                        {**user_input, CONF_APPROVERS: [{CONF_USER: uid} for uid in chosen]}
+                    )
+                saved = {
+                    CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
+                    CONF_COUNT_UNIT: count_unit,
+                    CONF_DEFAULT_LOCATION: int(default) if default else None,
+                    CONF_COUNTED_LOCATIONS: sorted(
+                        int(place) for place in user_input.get(CONF_COUNTED_LOCATIONS) or ()
+                    ),
+                    **groceries.as_options(),
+                }
+                if chosen:
+                    self._saved, self._approvers = saved, chosen
+                    return await self.async_step_approvers()
+                return self.async_create_entry(data=saved)
 
         current = PantryOptions.from_options(entry.options)
         interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
@@ -569,7 +642,9 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
         counted = [str(place) for place in sorted(current.counted_locations) if place in places]
         basket = (
             _groceries_schema(
-                groceries, await _retailer_choices(self.hass, entry, groceries.retailer)
+                groceries,
+                await _retailer_choices(self.hass, entry, groceries.retailer),
+                await self._users(),
             )
             if has_gateway
             else {}
@@ -618,4 +693,48 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                 }
             ),
             errors=errors,
+        )
+
+    async def async_step_approvers(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the notify service of each approver chosen; it may stay empty."""
+        saved = {
+            approver.user_id: approver.notify
+            for approver in GroceriesOptions.from_options(self.config_entry.options).approvers
+        }
+        if user_input is not None:
+            approvers = [
+                {
+                    CONF_USER: user_id,
+                    CONF_NOTIFY: notify_name(user_input.get(notify_field(position))),
+                }
+                for position, user_id in enumerate(self._approvers, start=1)
+            ]
+            return self.async_create_entry(data={**self._saved, CONF_APPROVERS: approvers})
+
+        users = await self._users()
+        services = sorted(
+            name
+            for name in self.hass.services.async_services_for_domain("notify")
+            if name.startswith("mobile_app_")
+        )
+        return self.async_show_form(
+            step_id="approvers",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Optional(
+                        notify_field(position),
+                        description={"suggested_value": saved.get(user_id)},
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=services, custom_value=True, mode=SelectSelectorMode.DROPDOWN
+                        )
+                    )
+                    for position, user_id in enumerate(self._approvers, start=1)
+                }
+            ),
+            description_placeholders={
+                "approvers": ", ".join(users.get(user_id, user_id) for user_id in self._approvers)
+            },
         )

@@ -378,6 +378,8 @@ async def test_options_with_a_gateway_offer_the_basket(
         "mode": "dry",
         "retailer": "fake",
         "pack_choice": "cheapest",
+        "limit": 120.0,
+        "approval_expiry": 30,
     }
     assert field(result, "mode")[1].config["options"] == ["dry", "trolley", "live"]
     assert field(result, "mode")[1].config["translation_key"] == "mode"
@@ -405,14 +407,107 @@ async def test_options_with_a_gateway_offer_the_basket(
         "mode": "trolley",
         "retailer": "sainsburys",
         "pack_choice": "least_left_over",
+        "limit": 120.0,
+        "approvers": [],
+        "approval_expiry": 30,
     }
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_save_the_limit_expiry_and_approvers_with_their_phones(
+    hass: HomeAssistant, config_entry: MockConfigEntry, hass_admin_user, hass_read_only_user
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+    users = field(result, "approvers")[1].config["options"]
+    assert {o["value"] for o in users} == {hass_admin_user.id, hass_read_only_user.id}
+    hass.services.async_register("notify", "mobile_app_phone_a", AsyncMock())
+    hass.services.async_register("notify", "persistent_notification", AsyncMock())
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        PANTRY_INPUT
+        | {
+            "limit": 95.5,
+            "approval_expiry": 20,
+            "approvers": [hass_admin_user.id, hass_read_only_user.id],
+        },
+    )
+
+    # A second form asks for each approver's phone, in the order chosen.
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "approvers"
+    assert [str(marker) for marker in result["data_schema"].schema] == ["notify_1", "notify_2"]
+    assert field(result, "notify_1")[1].config["options"] == ["mobile_app_phone_a"]
+    assert result["description_placeholders"] == {
+        "approvers": f"{hass_admin_user.name}, {hass_read_only_user.name}"
+    }
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"notify_1": "notify.mobile_app_phone_a"}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["limit"] == 95.5
+    assert entry.options["approval_expiry"] == 20
+    assert entry.options["approvers"] == [
+        {"user_id": hass_admin_user.id, "notify": "mobile_app_phone_a"},
+        {"user_id": hass_read_only_user.id, "notify": None},
+    ]
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_choosing_nobody_clears_the_approvers(
+    hass: HomeAssistant, config_entry: MockConfigEntry, hass_admin_user
+) -> None:
+    entry = with_gateway(config_entry)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={"approvers": [{"user_id": hass_admin_user.id, "notify": "mobile_app_phone_a"}]},
+    )
+    result = await open_options(hass, entry)
+    assert field(result, "approvers")[0].description == {"suggested_value": [hass_admin_user.id]}
+
+    result = await hass.config_entries.options.async_configure(result["flow_id"], PANTRY_INPUT)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["approvers"] == []
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_suggest_the_saved_phone_of_an_approver(
+    hass: HomeAssistant, config_entry: MockConfigEntry, hass_admin_user
+) -> None:
+    entry = with_gateway(config_entry)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={"approvers": [{"user_id": hass_admin_user.id, "notify": "mobile_app_phone_a"}]},
+    )
+    result = await open_options(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], PANTRY_INPUT | {"approvers": [hass_admin_user.id]}
+    )
+
+    assert field(result, "notify_1")[0].description == {"suggested_value": "mobile_app_phone_a"}
 
 
 @pytest.mark.usefixtures("tandoor")
 async def test_options_without_a_gateway_hide_the_basket_and_keep_it(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    saved = {"mode": "live", "retailer": "tesco", "pack_choice": "least_left_over"}
+    saved = {
+        "mode": "live",
+        "retailer": "tesco",
+        "pack_choice": "least_left_over",
+        "limit": 80.0,
+        "approvers": [{"user_id": "user-a", "notify": "mobile_app_phone_a"}],
+        "approval_expiry": 15,
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=config_entry.title,

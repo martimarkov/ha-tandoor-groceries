@@ -101,7 +101,10 @@
           "counted_locations": "Pantry places that count",
           "mode": "Mode",
           "retailer": "Shop",
-          "pack_choice": "Packs"
+          "pack_choice": "Packs",
+          "limit": "Spending limit",
+          "approval_expiry": "Approval valid for",
+          "approvers": "Approvers"
         },
         "data_description": {
           "scan_interval": "Seconds, from 30 to 300. Each read asks only for what changed; every tenth read reads the whole list, which also catches lines deleted in Tandoor.",
@@ -110,7 +113,26 @@
           "counted_locations": "Only what is in these places is taken off the shopping list. Choose none to count every place of your household.",
           "mode": "Dry run builds and prices the basket but writes nothing at the supermarket. Fill trolley also puts it in the real trolley; Book slot books the delivery too. The gateway's own limit can lower this.",
           "retailer": "The shop a basket is built for, until another is chosen on the Groceries device. Only shops that have been logged in on the gateway are offered, plus the fake shop (the gateway's pretend shop).",
-          "pack_choice": "Cheapest takes the cheapest packs that cover what's needed; when two cost within 10p of each other, the one leaving less over wins. Least left over takes the packs that leave least over. A food can have its own choice."
+          "pack_choice": "Cheapest takes the cheapest packs that cover what's needed; when two cost within 10p of each other, the one leaving less over wins. Least left over takes the packs that leave least over. A food can have its own choice.",
+          "limit": "Pounds. Goods plus the delivery slot's charge must come to no more than this before a basket can be approved. The gateway has a limit of its own too.",
+          "approval_expiry": "Minutes, from the moment Approve is tapped. After that the approval lapses and the basket has to be approved again.",
+          "approvers": "The Home Assistant users who may approve or cancel a basket, from the card or from their phone. Nobody else can, and neither can an automation. Choose up to 4; the next form asks for each one's phone."
+        }
+      },
+      "approvers": {
+        "title": "Approvers' phones",
+        "description": "Choose the phone each approver gets the basket notification on, in this order: {approvers}.",
+        "data": {
+          "notify_1": "Phone of approver 1",
+          "notify_2": "Phone of approver 2",
+          "notify_3": "Phone of approver 3",
+          "notify_4": "Phone of approver 4"
+        },
+        "data_description": {
+          "notify_1": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone.",
+          "notify_2": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone.",
+          "notify_3": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone.",
+          "notify_4": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone."
         }
       }
     },

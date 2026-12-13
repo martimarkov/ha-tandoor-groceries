@@ -498,10 +498,20 @@ ALL_OPTIONS = {
     "mode",
     "retailer",
     "pack_choice",
+    "limit",
+    "approvers",
+    "approval_expiry",
 }
 # Without a gateway the basket's options aren't shown, but they are written (as saved, or the
 # defaults), as saving replaces every option.
-BASKET_DEFAULTS = {"mode": "dry", "retailer": "fake", "pack_choice": "cheapest"}
+BASKET_DEFAULTS = {
+    "mode": "dry",
+    "retailer": "fake",
+    "pack_choice": "cheapest",
+    "limit": 120.0,
+    "approvers": [],
+    "approval_expiry": 30,
+}
 
 
 async def open_options(hass: HomeAssistant, entry: MockConfigEntry) -> dict:

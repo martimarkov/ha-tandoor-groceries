@@ -40,6 +40,23 @@ CONF_COUNTED_LOCATIONS: Final = "counted_locations"
 CONF_MODE: Final = "mode"
 CONF_RETAILER: Final = "retailer"
 CONF_PACK_CHOICE: Final = "pack_choice"
+# Options for approving the basket (PLAN.md 5.6): the spending limit in pounds, the Home Assistant
+# users who may approve it, each with the notify service of their phone, and how long an approval
+# stays valid, in minutes from the Approve tap. Their defaults are in options.py.
+CONF_LIMIT: Final = "limit"
+CONF_APPROVERS: Final = "approvers"
+CONF_APPROVAL_EXPIRY: Final = "approval_expiry"
+# One approver in the saved options: ``{"user_id": <Home Assistant user id>, "notify": <the
+# notify service's name, such as mobile_app_phone_a, or None>}``.
+CONF_USER: Final = "user_id"
+CONF_NOTIFY: Final = "notify"
+DEFAULT_LIMIT: Final = 120
+MIN_LIMIT: Final = 1
+MAX_LIMIT: Final = 1000
+DEFAULT_APPROVAL_EXPIRY: Final = 30
+MIN_APPROVAL_EXPIRY: Final = 5
+MAX_APPROVAL_EXPIRY: Final = 240
+MAX_APPROVERS: Final = 4
 # The modes HA may ask for, lowest first. The gateway's GATEWAY_MAX_MODE caps them, and may
 # also be "pay", which comes later (C6).
 MODES: Final = ("dry", "trolley", "live")
