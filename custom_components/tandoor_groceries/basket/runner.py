@@ -54,7 +54,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any
@@ -62,10 +62,11 @@ from typing import Any
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from ..const import DOMAIN, LOGGER
+from ..const import DEFAULT_APPROVAL_EXPIRY, DEFAULT_LIMIT, DOMAIN, LOGGER
 from ..gateway.api import (
     GatewayAuthError,
     GatewayBusy,
@@ -80,7 +81,10 @@ from ..gateway.api import (
 from ..gateway.models import Product, Slot
 from ..shopping.merge import ShoppingLine
 from ..tandoor.models import Food
+from ..options import Approver
+from .approval import Approval
 from .builder import (
+    Decisions,
     Proposal,
     ProposalLine,
     Sourcing,
@@ -93,7 +97,7 @@ from .matching import Flag, PackChoice
 from .memory import ProductMemory, Remembered, RememberedProduct, search_text
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 2
+STORAGE_MINOR_VERSION = 3
 
 # Translation keys of the errors raised here (strings.json "exceptions").
 BUILD_RUNNING = "build_running"
@@ -106,6 +110,8 @@ FOOD_ON_SEVERAL_LINES = "food_on_several_lines"
 NO_UNIT_MISMATCH = "no_unit_mismatch"
 PRODUCT_NOT_AVAILABLE = "product_not_available"
 CHANGE_FAILED = "change_failed"
+BASKET_CLOSED = "basket_closed"
+APPROVAL_RUNNING = "approval_running"
 
 MAX_LINE_QUANTITY = 20
 """The most packs a line can be set to on the card."""
@@ -133,18 +139,22 @@ def basket_signal(entry_id: str) -> str:
 
 
 def migrate(major: int, minor: int, data: Any) -> Any:
-    """Read an older basket store: 1.1 (version 0.1) becomes 1.2.
+    """Read an older basket store: 1.1 (version 0.1) and 1.2 (0.2) become 1.3.
 
     1.1 kept no shopping lines, sourcing or decisions, so its basket is marked as one that
-    can be shown but not changed (``Proposal.editable``). Anything newer is read as it is.
+    can be shown but not changed (``Proposal.editable``). 1.2 kept no approval, no "closed"
+    mark and no slot price: none was approved, and the slot's price is read again with the
+    next slot read. Anything newer is read as it is.
     """
-    if major == 1 and minor < 2 and isinstance(data, dict):
-        proposal = data.get("proposal")
-        if isinstance(proposal, dict):
-            data = {
-                **data,
-                "proposal": {"shopping": None, "sourcing": [], "decisions": {}, **proposal},
-            }
+    if major == 1 and minor < 3 and isinstance(data, dict):
+        if minor < 2:
+            proposal = data.get("proposal")
+            if isinstance(proposal, dict):
+                data = {
+                    **data,
+                    "proposal": {"shopping": None, "sourcing": [], "decisions": {}, **proposal},
+                }
+        data = {"approval": None, "closed": False, **data}
     return data
 
 
@@ -158,7 +168,12 @@ class _BasketStore(Store[dict[str, Any]]):
 
 
 class Status(StrEnum):
-    """Where the basket is (PLAN.md 5.4; C3 adds the states after ready)."""
+    """Where the basket is (PLAN.md 5.4).
+
+    ``idle`` to ``failed`` are the basket's own. After ``ready``, Approve (C3) moves it
+    ``approved``, ``filling`` and on to ``dry_run_done`` or one of the side exits; C4 adds the
+    states after them (``booking_slot``, ``awaiting_payment``, ...).
+    """
 
     IDLE = "idle"
     BUILDING = "building"
@@ -167,6 +182,36 @@ class Status(StrEnum):
     READY = "ready"
     """Built, and nothing needs a look."""
     FAILED = "failed"
+    """A build, or an approval, went wrong: ``error`` says what, in plain words."""
+    APPROVED = "approved"
+    """Approve was accepted: the dry run is about to start. Nothing can change the basket."""
+    FILLING = "filling"
+    """The gateway is pricing the basket (a dry run writes nothing)."""
+    DRY_RUN_DONE = "dry_run_done"
+    """The dry run priced the basket: nothing was written, and the approval holds until it
+    expires."""
+    NEEDS_REAPPROVAL = "needs_reapproval"
+    """Prices or stock moved too far since the basket was built: build it again."""
+    BLOCKED = "blocked"
+    """The shop's trolley isn't empty, or an order is being amended: nothing was done."""
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    """The approval ran out before anything came of it."""
+
+
+APPROVING = frozenset({Status.APPROVED, Status.FILLING})
+"""While an approval is running nothing may change the basket, and no other can be approved."""
+
+AFTER_APPROVAL = frozenset({Status.DRY_RUN_DONE, Status.NEEDS_REAPPROVAL, Status.BLOCKED})
+"""Approval is over, and the basket can still be changed: a change makes it review or ready."""
+
+CLOSED = frozenset({Status.CANCELLED, Status.EXPIRED})
+"""The basket was given up: it can't be changed, and the next build starts without its choices."""
+
+RESTARTED = (
+    "Home Assistant restarted while the basket was being approved. "
+    "Nothing was written at the shop. Build the basket again"
+)
 
 
 def review_status(proposal: Proposal) -> Status:
@@ -307,6 +352,27 @@ def slot_choices(slots: Iterable[Slot], tz: tzinfo) -> tuple[SlotChoice, ...]:
     return tuple(choices)
 
 
+def _saved_approval(data: Any, proposal: Proposal | None) -> Approval | None:
+    """The saved approval, if it can be read and is the approval of this basket."""
+    if not isinstance(data, dict) or proposal is None:
+        return None
+    try:
+        approval = Approval.from_dict(data)
+    except (KeyError, TypeError, ValueError, ArithmeticError) as err:
+        LOGGER.warning("The saved approval couldn't be read, so it is left out: %r", err)
+        return None
+    return approval if approval.fingerprint == proposal.fingerprint else None
+
+
+def _carried(decisions: Decisions) -> Decisions:
+    """The card's choices that carry over to the next build (answer 44): "Just this week",
+    the number of packs, and the "check units" decisions. "We have it" is in Tandoor, and the
+    confirmed products are in the product memory."""
+    return Decisions(
+        units=decisions.units, this_week=decisions.this_week, quantities=decisions.quantities
+    )
+
+
 # -- the runner -------------------------------------------------------------------------------
 
 
@@ -322,6 +388,9 @@ class BasketRunner:
         *,
         default_retailer: str,
         pack_choice: PackChoice,
+        limit: Decimal = Decimal(DEFAULT_LIMIT),
+        approvers: tuple[Approver, ...] = (),
+        approval_expiry: timedelta = timedelta(minutes=DEFAULT_APPROVAL_EXPIRY),
         lines: Callable[[], Iterable[ShoppingLine]],
         read_tandoor: Callable[[], Awaitable[str | None]],
         label: Callable[[str], str | None] = lambda _: None,
@@ -343,6 +412,11 @@ class BasketRunner:
         self._memory = memory
         self._default_retailer = default_retailer
         self._pack_choice = pack_choice
+        self._limit = limit
+        self._approvers = approvers
+        self._approval_expiry = approval_expiry
+        self._expiry: CALLBACK_TYPE | None = None
+        """Cancels the timer that ends the approval."""
         self._lines = lines
         self._read_tandoor = read_tandoor
         self._label = label
@@ -369,6 +443,10 @@ class BasketRunner:
         self.built_at: datetime | None = None
         self.slot_label: str | None = None
         """The label of the basket's slot when it was built."""
+        self.approval: Approval | None = None
+        """What was approved, by whom, and what came of it; None until Approve."""
+        self.closed = False
+        """The basket was cancelled, or its approval expired: the next build starts afresh."""
 
     # -- state --------------------------------------------------------------------------------
 
@@ -376,6 +454,33 @@ class BasketRunner:
     def building(self) -> bool:
         """Whether a build is running (or waiting for a change to the basket to finish)."""
         return self._building
+
+    @property
+    def editable(self) -> bool:
+        """The card's actions can change the basket now (``_editable`` says why not)."""
+        proposal = self.proposal
+        return (
+            proposal is not None
+            and proposal.editable
+            and not self._building
+            and not self.closed
+            and self.status not in APPROVING
+        )
+
+    @property
+    def limit(self) -> Decimal:
+        """What goods plus the slot's delivery charge may come to, from the options."""
+        return self._limit
+
+    @property
+    def approvers(self) -> tuple[Approver, ...]:
+        """The users who may approve or cancel, with their phones, from the options."""
+        return self._approvers
+
+    @property
+    def short_fingerprint(self) -> str | None:
+        """The basket's fingerprint, first 8 characters; None without a basket."""
+        return self.proposal.short_fingerprint if self.proposal is not None else None
 
     def shop(self, retailer: str | None = None) -> str:
         """A shop's name, for errors."""
@@ -430,11 +535,30 @@ class BasketRunner:
             status = Status(data.get("status"))
         except ValueError:
             status = Status.IDLE
-        if status is not Status.FAILED:
+        self.closed = data.get("closed") is True
+        self.approval = _saved_approval(data.get("approval"), self.proposal)
+        self.error = None
+        if status is Status.FAILED:
+            self.error = data.get("error")
+        elif self.proposal is None:
+            status = Status.IDLE
+        elif status in APPROVING:
+            # An approval cut short by a restart: the dry run may or may not have run, and
+            # nothing was written either way.
+            status, self.error = Status.FAILED, RESTARTED
+        elif status in CLOSED and self.closed:
+            pass
+        elif status in AFTER_APPROVAL and self.approval is not None:
+            if status is Status.DRY_RUN_DONE and self.approval.expires_at <= dt_util.utcnow():
+                status, self.closed = Status.EXPIRED, True
+                self.status = status
+                await self._save()
+        else:
             # Also a build cut short by a restart: show the last basket, if any.
-            status = review_status(self.proposal) if self.proposal is not None else Status.IDLE
+            status = review_status(self.proposal)
         self.status = status
-        self.error = data.get("error") if status is Status.FAILED else None
+        if status is Status.DRY_RUN_DONE and self.approval is not None:
+            self._arm_expiry(self.approval)
 
     async def _save(self) -> None:
         await self._store.async_save(
@@ -453,8 +577,15 @@ class BasketRunner:
                 "proposal": self.proposal.as_dict() if self.proposal else None,
                 "built_at": self.built_at.isoformat() if self.built_at else None,
                 "slot_label": self.slot_label,
+                "approval": self.approval.as_dict() if self.approval else None,
+                "closed": self.closed,
             }
         )
+
+    @callback
+    def async_stop(self) -> None:
+        """The config entry is being unloaded: stop the timer that ends an approval."""
+        self._disarm_expiry()
 
     async def async_remove(self) -> None:
         """Delete the saved basket (the config entry was removed)."""
@@ -513,7 +644,7 @@ class BasketRunner:
                 # The slot as the shop offers it now, with its price as it is now.
                 offered = {c.slot_id: c for c in self.slots}.get(self.slot.slot_id)
                 if offered is None:
-                    LOGGER.debug("Slot %s is no longer offered; no slot is chosen", self.slot.slot_id)
+                    LOGGER.debug("Slot %s is no longer offered; none chosen", self.slot.slot_id)
                 self.slot = offered
         await self._save()
         self._changed()
@@ -526,6 +657,10 @@ class BasketRunner:
         """Build the basket (for this shop and slot, which become the chosen ones)."""
         if self._building:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key=BUILD_RUNNING)
+        if self.status in APPROVING:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=APPROVAL_RUNNING
+            )
         self._building = True
         self._on_hand_meanwhile.clear()
         try:
@@ -538,6 +673,10 @@ class BasketRunner:
             self._changed()
 
     async def _build(self, retailer: str | None, slot_id: str | None) -> Proposal:
+        if self.status in APPROVING:  # an approval got in first
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=APPROVAL_RUNNING
+            )
         before = (self.status, self.error)
         self.status, self.error = Status.BUILDING, None
         self._changed()
@@ -557,6 +696,7 @@ class BasketRunner:
                 slot_id=self.slot.slot_id if self.slot else None,
                 slot_price=self.slot.price if self.slot else None,
                 pack_choice=self._pack_choice,
+                decisions=self._carry_over(),
             )
         except ServiceValidationError:
             self.status, self.error = before
@@ -587,6 +727,8 @@ class BasketRunner:
         self.built_at = dt_util.now()
         self.slot_label = self.slot.label if self.slot else None
         self.status, self.error = review_status(proposal), None
+        self.closed = False
+        self._drop_approval()
         await self._save()
         LOGGER.debug(
             "Built a basket at %s: %d lines, £%s, %s",
@@ -596,6 +738,47 @@ class BasketRunner:
             proposal.short_fingerprint,
         )
         return proposal
+
+    def _carry_over(self) -> Decisions | None:
+        """The last basket's card choices that carry over (answer 44), unless it was given up."""
+        if self.proposal is None or self.closed:
+            return None
+        return _carried(self.proposal.decisions)
+
+    # -- the approval's time limit ----------------------------------------------------------------
+
+    def _arm_expiry(self, approval: Approval) -> None:
+        """End the approval when its time is up."""
+        self._disarm_expiry()
+        self._expiry = async_track_point_in_utc_time(
+            self._hass, self._async_expire, approval.expires_at
+        )
+
+    def _disarm_expiry(self) -> None:
+        if self._expiry is not None:
+            self._expiry()
+            self._expiry = None
+
+    def _drop_approval(self) -> None:
+        """Forget the approval (the basket was built again or changed)."""
+        self._disarm_expiry()
+        self.approval = None
+
+    async def _async_expire(self, _now: datetime) -> None:
+        """The approval's time is up: a dry run that is done becomes ``expired``."""
+        self._expiry = None
+        async with self._lock:  # an approval still running finishes first
+            approval = self.approval
+            if (
+                approval is None
+                or self.status is not Status.DRY_RUN_DONE
+                or approval.expires_at > dt_util.utcnow()
+            ):
+                return
+            LOGGER.debug("The approval of basket %s expired", self.short_fingerprint)
+            self.status, self.closed = Status.EXPIRED, True
+            await self._save()
+            self._changed()
 
     async def _failed(self, message: str) -> None:
         self.status, self.error = Status.FAILED, message
@@ -755,6 +938,14 @@ class BasketRunner:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key=BUILD_RUNNING)
         if self.proposal is None:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key=NO_BASKET)
+        if self.closed:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=BASKET_CLOSED
+            )
+        if self.status in APPROVING:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=APPROVAL_RUNNING
+            )
         if not self.proposal.editable:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key=BASKET_OUTDATED
@@ -776,6 +967,10 @@ class BasketRunner:
         self.proposal = change(proposal)
         if self.status in (Status.REVIEW, Status.READY):
             self.status = review_status(self.proposal)
+        elif self.status in AFTER_APPROVAL or (self.status is Status.FAILED and self.approval):
+            # The basket is not the one that was approved any more.
+            self._drop_approval()
+            self.status, self.error = review_status(self.proposal), None
         await self._save()
         self._changed()
 

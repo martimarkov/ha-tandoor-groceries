@@ -252,7 +252,14 @@
           "building": "Building",
           "review": "To check",
           "ready": "Ready",
-          "failed": "Failed"
+          "failed": "Failed",
+          "approved": "Approved",
+          "filling": "Checking prices",
+          "dry_run_done": "Dry run done",
+          "needs_reapproval": "Needs approving again",
+          "blocked": "Blocked",
+          "cancelled": "Cancelled",
+          "expired": "Expired"
         },
         "state_attributes": {
           "error": {
@@ -391,6 +398,12 @@
     },
     "change_failed": {
       "message": "Changing the basket failed: {error}"
+    },
+    "basket_closed": {
+      "message": "This basket was cancelled or its approval ran out. Build the basket again."
+    },
+    "approval_running": {
+      "message": "The basket is being approved right now, so it can't be changed or built again. Wait until the dry run is done, or cancel it."
     }
   },
   "issues": {

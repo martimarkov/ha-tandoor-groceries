@@ -111,7 +111,8 @@ async def test_before_the_first_build(hass: HomeAssistant) -> None:
     assert hass.states.get(TOTAL).state == STATE_UNKNOWN
     assert hass.states.get(STATUS).state == "idle"
     assert hass.states.get(STATUS).attributes["options"] == [
-        "idle", "building", "review", "ready", "failed",
+        "idle", "building", "review", "ready", "failed", "approved", "filling", "dry_run_done",
+        "needs_reapproval", "blocked", "cancelled", "expired",
     ]
     retailer = hass.states.get(RETAILER)
     assert retailer.state == "fake"  # the options' default

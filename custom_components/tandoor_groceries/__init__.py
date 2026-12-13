@@ -29,7 +29,7 @@ memory and its basket.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
@@ -164,6 +164,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TandoorConfigEntry) -> N
             basket=_basket(hass, entry, gateway_client, gateway_coordinator, memory),
         )
         await gateway.basket.async_load()
+        entry.async_on_unload(gateway.basket.async_stop)
         platforms += GATEWAY_PLATFORMS
 
         @callback
@@ -256,6 +257,9 @@ def _basket(
         memory,
         default_retailer=options.retailer,
         pack_choice=options.pack_choice,
+        limit=options.limit,
+        approvers=options.approvers,
+        approval_expiry=timedelta(minutes=options.approval_expiry),
         lines=lambda: [line for item in shown_items(entry) for line in item.lines],
         read_tandoor=read_tandoor,
         label=label,

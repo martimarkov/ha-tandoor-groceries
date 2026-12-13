@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.tandoor_groceries.basket.runner import (
     SlotChoice,
+    migrate,
     plain_error,
     slot_choices,
     slot_label,
@@ -80,6 +81,19 @@ def test_slot_choices_are_the_available_ones_each_labelled_once() -> None:
         SlotChoice("a", "Sat 12 Dec 18:00–19:00, £3.50", Decimal("3.5")),
         SlotChoice("b", "Sat 12 Dec 18:00–19:00, £3.50 (b)", Decimal("3.5")),
     )
+
+
+def test_the_store_migrates_from_1_2_and_1_1_to_1_3() -> None:
+    old = {"status": "ready", "proposal": {"retailer": "fake", "lines": []}}
+
+    assert migrate(1, 2, old) == {"approval": None, "closed": False, **old}
+    assert migrate(1, 3, old) is old  # already as it is now
+    from_0_1 = migrate(1, 1, old)
+    assert from_0_1["approval"] is None
+    assert from_0_1["proposal"]["shopping"] is None
+    assert migrate(1, 2, "not a dict") == "not a dict"
+    # What is saved already is kept.
+    assert migrate(1, 2, {"approval": {"x": 1}, "closed": True})["closed"] is True
 
 
 @pytest.mark.parametrize(

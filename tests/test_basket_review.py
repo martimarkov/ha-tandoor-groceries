@@ -127,7 +127,7 @@ async def test_a_restart_keeps_the_other_products_and_the_decisions(
     before = runner.proposal
     assert before.lines[0].alternatives  # the drop-down's other products
     saved = hass_storage[store_key(hass)]
-    assert (saved["version"], saved["minor_version"]) == (1, 2)
+    assert (saved["version"], saved["minor_version"]) == (1, 3)
     gateway.requests.clear()
 
     await reload(hass)
@@ -158,7 +158,7 @@ async def test_a_basket_saved_by_version_0_1(
     assert hass.states.get(TOTAL).state == "5.09"
     assert hass.states.get(STATUS).state == "review"
     saved = hass_storage[store_key(hass)]
-    assert (saved["version"], saved["minor_version"]) == (1, 2)
+    assert (saved["version"], saved["minor_version"]) == (1, 3)
     proposal = saved["data"]["proposal"]
     assert (proposal["shopping"], proposal["sourcing"], proposal["decisions"]) == (None, [], {})
     runner = basket(hass)
@@ -331,9 +331,10 @@ async def test_set_a_lines_packs_for_this_basket_only(hass: HomeAssistant) -> No
     assert proposal.quantity_set(proposal.lines[1])
     assert fingerprint(hass) != before
 
-    await press(hass)
+    await press(hass)  # the packs carry over to the next build (answer 44)
 
-    assert lines(hass) == [MINCE_LINE, TOMATOES_LINE]
+    assert lines(hass) == [MINCE_LINE, ("fake-tomatoes-400g", (TOMATOES,), 5)]
+    assert basket(hass).proposal.quantity_set(basket(hass).proposal.lines[1])
 
 
 @pytest.mark.usefixtures("data")
@@ -422,10 +423,10 @@ async def test_just_this_week(
     await act(hass, "drop_line", food_id=RICE)
     assert (left_out(hass)[CHILLI], left_out(hass)[RICE]) == ("this_week", "this_week")
 
-    await press(hass)  # the next basket has them again
+    await press(hass)  # the next basket still leaves them out (answer 44)
 
-    assert lines(hass) == [MINCE_LINE, TOMATOES_LINE]
-    assert CHILLI in unmatched(hass)
+    assert lines(hass) == [MINCE_LINE]
+    assert {left_out(hass)[TOMATOES], left_out(hass)[CHILLI]} == {"this_week"}
 
 
 @pytest.mark.usefixtures("data")

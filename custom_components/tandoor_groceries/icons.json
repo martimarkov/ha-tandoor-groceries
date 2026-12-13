@@ -33,7 +33,14 @@
           "building": "mdi:basket-fill",
           "review": "mdi:basket-unfill",
           "ready": "mdi:basket-check",
-          "failed": "mdi:basket-remove-outline"
+          "failed": "mdi:basket-remove-outline",
+          "approved": "mdi:basket-check",
+          "filling": "mdi:basket-fill",
+          "dry_run_done": "mdi:clipboard-check-outline",
+          "needs_reapproval": "mdi:basket-unfill",
+          "blocked": "mdi:basket-off-outline",
+          "cancelled": "mdi:basket-remove-outline",
+          "expired": "mdi:timer-off-outline"
         }
       }
     },
