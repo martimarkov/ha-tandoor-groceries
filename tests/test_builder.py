@@ -736,6 +736,30 @@ async def test_the_fingerprint(gateway: FakeGateway, gw: GatewayClient) -> None:
     assert dearer.fingerprint != first.fingerprint
 
 
+async def test_the_slots_price_is_in_the_fingerprint_and_the_spend(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    lines = [line(ONION, 3), line(MINCE, 1, "kg")]
+    slot = "fake-2026-12-10-08"
+
+    priced = await build(gw, lines, slot_id=slot, slot_price=Decimal("1.5"))
+    dearer = await build(gw, lines, slot_id=slot, slot_price=Decimal("4.5"))
+    unknown = await build(gw, lines, slot_id=slot)
+    none = await build(gw, lines)
+
+    assert len({priced.fingerprint, dearer.fingerprint, unknown.fingerprint}) == 3
+    assert priced.slot_price == Decimal("1.5")
+    assert priced.spend == priced.total + Decimal("1.5")
+    assert none.slot_price is None
+    assert none.spend == none.total
+    # Without a slot the fingerprint is what it was before slots had a price.
+    assert none.fingerprint == (await build(gw, lines, slot_price=Decimal("9"))).fingerprint
+    saved = json.loads(json.dumps(priced.as_dict()))
+    assert Proposal.from_dict(saved).slot_price == Decimal("1.5")
+    assert Proposal.from_dict(saved).changed().fingerprint == priced.fingerprint
+    assert Proposal.from_dict({k: v for k, v in saved.items() if k != "slot_price"}).slot_price is None
+
+
 async def test_the_prepare_body(gateway: FakeGateway, gw: GatewayClient) -> None:
     memory = Memory({("fake", EGGS.id): remembered("fake-eggs-6", quantity=2)})
     proposal = await build(

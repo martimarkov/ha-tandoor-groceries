@@ -55,6 +55,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mappin
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any
 
@@ -111,6 +112,14 @@ MAX_LINE_QUANTITY = 20
 
 # The shops' names in errors, when the gateway's health hasn't given one.
 LABELS = {"fake": "Fake shop", "tesco": "Tesco", "sainsburys": "Sainsbury's", "ocado": "Ocado"}
+
+
+def _price(value: Any) -> Decimal | None:
+    """A saved price; None for none, or anything that isn't one."""
+    try:
+        return Decimal(str(value)) if value is not None else None
+    except InvalidOperation:
+        return None
 
 
 def storage_key(entry_id: str) -> str:
@@ -171,6 +180,8 @@ class SlotChoice:
 
     slot_id: str
     label: str
+    price: Decimal | None = None
+    """The delivery charge; None when the shop gave none (approving is then refused)."""
 
 
 class _Failed(Exception):
@@ -292,7 +303,7 @@ def slot_choices(slots: Iterable[Slot], tz: tzinfo) -> tuple[SlotChoice, ...]:
         if label in seen:
             label = f"{label} ({slot.slot_id})"
         seen.add(label)
-        choices.append(SlotChoice(slot.slot_id, label))
+        choices.append(SlotChoice(slot.slot_id, label, slot.price))
     return tuple(choices)
 
 
@@ -400,7 +411,9 @@ class BasketRunner:
         slot = data.get("slot")
         if isinstance(slot, dict) and self.retailer == retailer:
             try:
-                self.slot = SlotChoice(str(slot["slot_id"]), str(slot["label"]))
+                self.slot = SlotChoice(
+                    str(slot["slot_id"]), str(slot["label"]), _price(slot.get("price"))
+                )
             except KeyError:
                 self.slot = None
         proposal = data.get("proposal")
@@ -428,7 +441,11 @@ class BasketRunner:
             {
                 "retailer": self.retailer,
                 "retailer_option": self._default_retailer,
-                "slot": {"slot_id": self.slot.slot_id, "label": self.slot.label}
+                "slot": {
+                    "slot_id": self.slot.slot_id,
+                    "label": self.slot.label,
+                    "price": str(self.slot.price) if self.slot.price is not None else None,
+                }
                 if self.slot
                 else None,
                 "status": self.status.value,
@@ -492,9 +509,12 @@ class BasketRunner:
                 return
             self.slots = slot_choices(answer.slots, dt_util.get_default_time_zone())
             self.slots_error = None
-            if self.slot is not None and self.slot.slot_id not in {c.slot_id for c in self.slots}:
-                LOGGER.debug("Slot %s is no longer offered; no slot is chosen", self.slot.slot_id)
-                self.slot = None
+            if self.slot is not None:
+                # The slot as the shop offers it now, with its price as it is now.
+                offered = {c.slot_id: c for c in self.slots}.get(self.slot.slot_id)
+                if offered is None:
+                    LOGGER.debug("Slot %s is no longer offered; no slot is chosen", self.slot.slot_id)
+                self.slot = offered
         await self._save()
         self._changed()
 
@@ -535,6 +555,7 @@ class BasketRunner:
                 self.retailer,
                 list(self._lines()),
                 slot_id=self.slot.slot_id if self.slot else None,
+                slot_price=self.slot.price if self.slot else None,
                 pack_choice=self._pack_choice,
             )
         except ServiceValidationError:

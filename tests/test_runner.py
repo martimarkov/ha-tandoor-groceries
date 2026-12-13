@@ -77,8 +77,8 @@ def test_slot_choices_are_the_available_ones_each_labelled_once() -> None:
     ]
 
     assert slot_choices(slots, LONDON) == (
-        SlotChoice("a", "Sat 12 Dec 18:00–19:00, £3.50"),
-        SlotChoice("b", "Sat 12 Dec 18:00–19:00, £3.50 (b)"),
+        SlotChoice("a", "Sat 12 Dec 18:00–19:00, £3.50", Decimal("3.5")),
+        SlotChoice("b", "Sat 12 Dec 18:00–19:00, £3.50 (b)", Decimal("3.5")),
     )
 
 

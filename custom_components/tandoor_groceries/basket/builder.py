@@ -21,7 +21,9 @@ everything else.
   otherwise their quantities are added. The first food's pack choice is the line's.
 
 The result is a ``Proposal``. Its ``fingerprint`` is a SHA-256 over the retailer, the slot and
-every line's foods, product, quantity and unit price: any change to the basket changes it.
+its delivery price, and every line's foods, product, quantity and unit price: any change to the
+basket changes it, so does a change to the slot's price. ``Proposal.spend`` is what the spending
+limit is held against: the goods plus the slot's delivery charge.
 ``Proposal.prepare_body`` gives the exact /v1/prepare body.
 
 **Changing a basket** (the card's actions, runner.py). A proposal keeps what it was built from:
@@ -394,6 +396,13 @@ class Proposal:
     sourcing: Mapping[int, Sourcing] = field(default_factory=dict)
     """Each food's sourcing: every food it buys or didn't find, and any sourced since."""
     decisions: Decisions = field(default_factory=Decisions)
+    slot_price: Decimal | None = None
+    """The slot's delivery price when it was built; None for no slot, or one without a price."""
+
+    @property
+    def spend(self) -> Decimal:
+        """What the spending limit is held against: the goods plus the slot's delivery charge."""
+        return self.total + (self.slot_price or Decimal(0))
 
     @property
     def short_fingerprint(self) -> str:
@@ -472,6 +481,7 @@ class Proposal:
             self.shopping,
             self.sourcing if sourcing is None else sourcing,
             self.decisions if decisions is None else decisions,
+            slot_price=self.slot_price,
         )
 
     def prepare_body(
@@ -493,6 +503,7 @@ class Proposal:
         return {
             "retailer": self.retailer,
             "slot_id": self.slot_id,
+            "slot_price": _money_text(self.slot_price),
             "total": str(self.total),
             "fingerprint": self.fingerprint,
             "lines": [line.as_dict() for line in self.lines],
@@ -567,6 +578,7 @@ class Proposal:
             else None,
             sourcing=sourcing,
             decisions=Decisions.from_dict(data.get("decisions") or {}),
+            slot_price=_money(data.get("slot_price")),
         )
 
 
@@ -662,9 +674,15 @@ def _query_error(data: dict[str, Any]) -> QueryError:
     )
 
 
-def fingerprint(retailer: str, slot_id: str | None, lines: Iterable[ProposalLine]) -> str:
-    """SHA-256 over the retailer, the slot and every line's foods, product, qty and unit price."""
-    payload = {
+def fingerprint(
+    retailer: str,
+    slot_id: str | None,
+    lines: Iterable[ProposalLine],
+    slot_price: Decimal | None = None,
+) -> str:
+    """SHA-256 over the retailer, the slot (and its price) and every line's foods, product, qty
+    and unit price. A basket without a slot has the fingerprint it always had."""
+    payload: dict[str, Any] = {
         "retailer": retailer,
         "slot": slot_id,
         "lines": sorted(
@@ -680,6 +698,8 @@ def fingerprint(retailer: str, slot_id: str | None, lines: Iterable[ProposalLine
             key=lambda x: (x["product"], x["foods"]),
         ),
     }
+    if slot_id is not None:
+        payload["slot_price"] = f"{slot_price:.2f}" if slot_price is not None else None
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -729,17 +749,26 @@ async def async_build_proposal(
     *,
     buy_anyway: Collection[int] = frozenset(),
     slot_id: str | None = None,
+    slot_price: Decimal | None = None,
     pack_choice: PackChoice = PackChoice.CHEAPEST,
+    decisions: Decisions | None = None,
 ) -> Proposal:
-    """Build the basket for ``retailer`` from the shopping lines (see the module notes)."""
+    """Build the basket for ``retailer`` from the shopping lines (see the module notes).
+
+    ``decisions`` are the card's choices carried over from the basket before (runner.py); a
+    "buy anyway" food in ``buy_anyway`` is added to them.
+    """
     shopping = tuple(lines)
-    units: dict[int, UnitDecision] = {food_id: "buy_anyway" for food_id in buy_anyway}
-    decisions = Decisions(units=units)
+    decisions = decisions if decisions is not None else Decisions()
+    if buy_anyway:
+        decisions = replace(
+            decisions, units={**decisions.units, **{food: "buy_anyway" for food in buy_anyway}}
+        )
     _, wanted = classify(shopping, decisions)
     sourcing = await async_source(
         client, memory, retailer, (line.food for line in wanted), pack_choice=pack_choice
     )
-    return assemble(retailer, slot_id, shopping, sourcing, decisions)
+    return assemble(retailer, slot_id, shopping, sourcing, decisions, slot_price=slot_price)
 
 
 def classify(
@@ -842,6 +871,8 @@ def assemble(
     shopping: Iterable[ShoppingLine],
     sourcing: Mapping[int, Sourcing],
     decisions: Decisions,
+    *,
+    slot_price: Decimal | None = None,
 ) -> Proposal:
     """Put the basket together from its shopping lines, its foods' sourcing and the decisions.
 
@@ -895,10 +926,11 @@ def assemble(
         left_out=tuple(left_out),
         unmatched=(*no_name, *not_found),
         total=total,
-        fingerprint=fingerprint(retailer, slot_id, lines),
+        fingerprint=fingerprint(retailer, slot_id, lines, slot_price),
         shopping=shopping,
         sourcing=dict(sourcing),
         decisions=decisions,
+        slot_price=slot_price,
     )
 
 
