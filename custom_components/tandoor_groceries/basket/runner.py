@@ -900,6 +900,7 @@ class BasketRunner:
             self.status, self.closed = Status.EXPIRED, True
             await self._save()
             self._changed()
+            self._announce("approval")
 
     async def _failed(self, message: str) -> None:
         self.status, self.error = Status.FAILED, message
