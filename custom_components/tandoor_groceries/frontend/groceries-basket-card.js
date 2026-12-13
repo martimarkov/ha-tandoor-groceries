@@ -12,6 +12,11 @@
  * (services.yaml) and shows their errors on the line they were for. While a build runs, or
  * while the connection to Home Assistant is down, its buttons are off.
  *
+ * At the bottom, approvers get Approve and Cancel (the actions approve_basket and cancel_basket,
+ * each after a confirm step), or the reason Approve isn't possible; above the lines, a panel says
+ * what came of an approval (a dry run's answer, prices that moved, a blocked trolley). Their
+ * errors show beside the buttons.
+ *
  * Plain JavaScript: a custom element with a shadow DOM and Home Assistant's theme colours, no
  * imports and no build step.
  */
@@ -22,7 +27,7 @@
   const DOMAIN = "tandoor_groceries";
   const SUBSCRIBE = `${DOMAIN}/basket/subscribe`;
   /** The version of the basket event this card reads (websocket.py MESSAGE_VERSION). */
-  const VERSION = 1;
+  const VERSION = 2;
   /** The most packs a line can be set to (runner.py MAX_LINE_QUANTITY). */
   const MAX_QUANTITY = 20;
   /** Stepper presses within this many milliseconds are sent as one change. */
@@ -57,6 +62,27 @@
     on_hand: "We have it",
     covered: "The Pantry has enough",
     ticked: "Ticked in Tandoor",
+  };
+  /** Statuses in which an approval is running, or ended, or the basket was given up. */
+  const CLOSED = ["cancelled", "expired"];
+  const APPROVING = ["approved", "filling"];
+  /** The key of the approval's own action and error. */
+  const APPROVAL = "approval";
+  /** What can't be approved now, in plain words, by the refusal's key (strings.json). */
+  const REASONS = {
+    build_running: "The basket is being built. Approve is possible once the build is done.",
+    no_basket: "There is no basket yet. Build one first.",
+    basket_closed: "This basket was cancelled or its approval ran out. Build it again.",
+    approval_running: "The basket is being approved right now.",
+    basket_outdated: "This basket was built by an older version of Tandoor Groceries. Build it again.",
+    no_approvers:
+      "Nobody can approve baskets yet. Choose the approvers in the Tandoor Groceries options.",
+    already_approved: "This basket was approved already and its dry run is done.",
+    empty_basket: "There is nothing in the basket to approve.",
+    slot_price_unknown:
+      "The delivery slot has no price, so the total can't be checked against the limit. " +
+      "Choose another slot and build the basket again.",
+    not_an_approver: "Only an approver can approve.",
   };
   /** Subscribing is tried again after these errors: they pass once Home Assistant is ready. */
   const RETRY_CODES = ["unknown_command", "not_found", "home_assistant_error", "unknown_error"];
@@ -179,8 +205,31 @@
     .empty { color: var(--secondary-text-color); padding: 12px 0 4px; }
     .footer {
       margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--divider-color);
-      color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px);
+      display: grid; gap: 10px;
     }
+    .spend { margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .spend.over { color: var(--error-color, #db4437); font-weight: 600; }
+    .meter {
+      height: 6px; border-radius: 3px; margin-top: 4px; overflow: hidden;
+      background: var(--divider-color, rgba(127, 127, 127, 0.3));
+    }
+    .meter > span { display: block; height: 100%; background: var(--tone); }
+    .panel {
+      margin-top: 12px; padding: 12px; border-radius: 8px; display: grid; gap: 6px;
+      border-left: 4px solid var(--tone);
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.12));
+      background: color-mix(in srgb, var(--tone) 12%, transparent);
+    }
+    .panel .lead { font-weight: 600; }
+    .panel ul { margin: 0; padding-left: 20px; }
+    .confirm {
+      padding: 12px; border-radius: 12px; display: grid; gap: 8px;
+      border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.4));
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.08));
+    }
+    .reason { color: var(--secondary-text-color); }
+    .reason.over { color: var(--error-color, #db4437); font-weight: 600; }
+    button.danger { color: var(--error-color, #db4437); }
   `;
 
   // -- small helpers ---------------------------------------------------------------------------
@@ -273,6 +322,12 @@
       this._errors = new Map();
       /** Food id → the search words being typed. */
       this._drafts = new Map();
+      /** The confirm step open at the bottom: {kind: "approve" | "cancel", fingerprint}. */
+      this._asking = undefined;
+      /** The timer that keeps the approval's countdown running. */
+      this._clock = undefined;
+      /** The ``data-id`` of the button to focus after the next render (a confirm step opened). */
+      this._focusNext = undefined;
       /** Line keys whose "Change" part is open. */
       this._open = new Set();
       /** Line key → the packs chosen with the stepper, not sent yet. */
@@ -347,6 +402,8 @@
 
     disconnectedCallback() {
       this._attached = false;
+      clearInterval(this._clock);
+      this._clock = undefined;
       for (const key of [...this._timers.keys()]) {
         this._sendQuantity(key); // a change chosen just before leaving still counts
       }
@@ -495,6 +552,9 @@
         return;
       }
       this._basket = event;
+      if (this._asking && this._asking.fingerprint !== event.fingerprint) {
+        this._asking = undefined; // the basket changed under the question: ask again
+      }
       this._failure = undefined;
       this._offline = false;
       this._live = true;
@@ -564,6 +624,47 @@
 
     _line(key) {
       return (this._basket?.lines || []).find((line) => lineKey(line) === key);
+    }
+
+    /** Open the confirm step for "approve" or "cancel", for the basket as it is now. */
+    _ask(kind) {
+      const basket = this._basket;
+      if (!basket || !basket.fingerprint) {
+        return;
+      }
+      this._asking = { kind, fingerprint: basket.fingerprint };
+      this._errors.delete(APPROVAL);
+      this._focusNext = `unask|||${kind}`;
+      this._render();
+    }
+
+    /** Approve the basket the question was asked about (its fingerprint, not a newer one). */
+    async _approve() {
+      const asking = this._asking;
+      if (!asking || asking.kind !== "approve") {
+        return;
+      }
+      const done = await this._act(
+        APPROVAL,
+        [["approve_basket", { fingerprint: asking.fingerprint }]],
+        "Approve",
+      );
+      if (this._asking === asking || done) {
+        this._asking = undefined;
+        this._render();
+      }
+    }
+
+    async _cancel() {
+      const asking = this._asking;
+      if (!asking || asking.kind !== "cancel") {
+        return;
+      }
+      await this._act(APPROVAL, [["cancel_basket", {}]], "Cancel");
+      if (this._asking === asking) {
+        this._asking = undefined;
+        this._render();
+      }
     }
 
     _foodName(foodId) {
@@ -721,6 +822,19 @@
           this._errors.delete(key);
           this._render();
           break;
+        case "ask":
+          this._ask(decision);
+          break;
+        case "unask":
+          this._asking = undefined;
+          this._render();
+          break;
+        case "approve":
+          this._approve();
+          break;
+        case "cancel":
+          this._cancel();
+          break;
         default:
           break;
       }
@@ -754,6 +868,11 @@
     }
 
     _keydown(ev) {
+      if (ev.key === "Escape" && this._asking) {
+        this._asking = undefined;
+        this._render();
+        return;
+      }
       const input = ev.target;
       if (ev.key !== "Enter" || !input || !input.dataset || input.dataset.action !== "words") {
         return;
@@ -858,6 +977,17 @@
         }
         : null;
       root.innerHTML = `<style>${STYLE}</style><ha-card>${this._body()}</ha-card>`;
+      if (this._focusNext) {
+        const wanted = this._focusNext;
+        this._focusNext = undefined;
+        const target = [...root.querySelectorAll("[data-id]")].find(
+          (el) => el.dataset.id === wanted,
+        );
+        if (target) {
+          target.focus();
+          return this._startClock();
+        }
+      }
       if (focus) {
         const again = [...root.querySelectorAll("[data-id]")].find(
           (el) => el.dataset.id === focus.id,
@@ -873,12 +1003,49 @@
           }
         }
       }
+      this._startClock();
+    }
+
+    /** Keep the countdown running while the card shows one, and only then. */
+    _startClock() {
+      const counting = Boolean(this.shadowRoot.querySelector("[data-countdown]"));
+      if (counting && !this._clock && this._attached) {
+        this._clock = setInterval(() => this._tick(), 1000);
+      } else if (!counting && this._clock) {
+        clearInterval(this._clock);
+        this._clock = undefined;
+      }
+    }
+
+    _tick() {
+      for (const el of this.shadowRoot.querySelectorAll("[data-countdown]")) {
+        el.textContent = this._remaining(el.dataset.countdown);
+      }
+    }
+
+    /** How long until ``iso``: "14 min 05 s", "40 s". */
+    _remaining(iso) {
+      const ms = new Date(iso).getTime() - Date.now();
+      if (Number.isNaN(ms)) {
+        return "";
+      }
+      const seconds = Math.max(0, Math.round(ms / 1000));
+      if (seconds === 0) {
+        return "0 s";
+      }
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      const rest = String(seconds % 60).padStart(2, "0");
+      if (hours) {
+        return `${hours} h ${String(minutes).padStart(2, "0")} min`;
+      }
+      return minutes ? `${minutes} min ${rest} s` : `${seconds % 60} s`;
     }
 
     /** The keys of everything the basket shows (its lines, and the foods in its lists). */
     _keys() {
       const basket = this._basket;
-      const keys = new Set();
+      const keys = new Set([APPROVAL]); // the approval's errors are shown beside its buttons
       if (basket && basket.available) {
         for (const line of basket.lines) {
           keys.add(lineKey(line));
@@ -924,12 +1091,12 @@
         this._header(basket),
         this._connectionBanner(),
         this._statusBanners(basket),
+        this._approvalPanel(basket),
         this._orphanErrors(),
         this._lines(basket, can),
         this._unmatched(basket, can),
         this._leftOut(basket, can),
-        `<div class="footer">Approve comes with the next version of Tandoor Groceries. ` +
-          `Until then nothing is put in a trolley.</div>`,
+        this._footer(basket),
       ].join("");
     }
 
@@ -938,7 +1105,14 @@
         ready: ["Ready", "success"],
         review: [`${basket.counts.to_check} to check`, "warning"],
         building: ["Building…", "info"],
-        failed: ["Build failed", "error"],
+        failed: [basket.approval ? "Dry run failed" : "Build failed", "error"],
+        approved: ["Approving…", "info"],
+        filling: ["Checking prices…", "info"],
+        dry_run_done: ["Dry run done", "success"],
+        needs_reapproval: ["Approve again", "warning"],
+        blocked: ["Blocked", "error"],
+        cancelled: ["Cancelled", "neutral"],
+        expired: ["Expired", "neutral"],
       }[basket.status] || ["No basket yet", "neutral"];
       const mode = basket.mode
         ? MODES[basket.mode] || [basket.mode, "neutral"]
@@ -976,9 +1150,35 @@
             <div class="total">${basket.total != null ? this._money(basket.total) : ""}</div>
             ${chip(status[0], status[1], true)}
           </div>
+          ${this._spend(basket)}
           ${parts.length ? `<div class="dim small">${parts.join(" · ")}</div>` : ""}
           ${built.length ? `<div class="dim small">${built.join(" · ")}</div>` : ""}
         </div>`;
+    }
+
+    /** What is spent against the limit: the goods and the delivery charge, with a bar. */
+    _spend(basket) {
+      if (basket.spend == null || basket.limit == null) {
+        return "";
+      }
+      const over = basket.over_by > 0;
+      const detail = [`goods ${this._money(basket.total)}`];
+      if (basket.delivery != null) {
+        detail.push(`delivery ${this._money(basket.delivery)}`);
+      } else if (basket.slot_id) {
+        detail.push("delivery price unknown");
+      }
+      const text = over
+        ? `${this._money(basket.over_by)} over your ${this._money(basket.limit)} limit: ` +
+          `${this._money(basket.spend)} in all`
+        : `${this._money(basket.spend)} of your ${this._money(basket.limit)} limit`;
+      const share = basket.limit > 0 ? Math.min(100, (basket.spend / basket.limit) * 100) : 100;
+      return `
+        <div class="spend small ${over ? "over" : "dim"}">${esc(text)}
+          <span class="dim">(${esc(detail.join(" + "))})</span></div>
+        <div class="meter tone-${over ? "error" : "primary"}" role="meter"
+          aria-label="Spend against the limit" aria-valuemin="0" aria-valuemax="${basket.limit}"
+          aria-valuenow="${basket.spend}"><span style="width: ${share.toFixed(1)}%"></span></div>`;
     }
 
     _failureBanner() {
@@ -1012,7 +1212,7 @@
 
     _statusBanners(basket) {
       const banners = [];
-      if (basket.status === "failed" && basket.error) {
+      if (basket.status === "failed" && basket.error && !basket.approval) {
         banners.push(
           `<div class="banner tone-error">The last build failed: ${esc(basket.error)}</div>`,
         );
@@ -1022,7 +1222,12 @@
           `<div class="banner tone-info">Building the basket… It can be changed again ` +
             `once the build is done.</div>`,
         );
-      } else if (basket.total != null && !basket.editable) {
+      } else if (
+        basket.total != null &&
+        !basket.editable &&
+        !APPROVING.includes(basket.status) &&
+        !CLOSED.includes(basket.status)
+      ) {
         banners.push(
           `<div class="banner tone-info">This basket was built by an older version of ` +
             `Tandoor Groceries and can't be changed here. Build it again.</div>`,
@@ -1042,6 +1247,260 @@
             `${button("dismiss", "×", { key }, false, ' aria-label="Dismiss"')}</div>`,
         )
         .join("");
+    }
+
+    // -- approving ---------------------------------------------------------------------------
+
+    /** The current user may approve and cancel (the websocket lists the approvers' ids). */
+    _isApprover(basket) {
+      const id = this._hass && this._hass.user && this._hass.user.id;
+      return Boolean(id) && (basket.approvers || []).includes(id);
+    }
+
+    /** Why Approve isn't possible, as a sentence, from the refusal's key. */
+    _reason(basket) {
+      const key = basket.approve_reason;
+      if (key === "over_limit") {
+        return (
+          `${this._money(basket.over_by)} over your ${this._money(basket.limit)} limit. ` +
+          `Take something out, or raise the limit in the options.`
+        );
+      }
+      if (key === "needs_a_look") {
+        const count = basket.counts.to_check;
+        return (
+          `Check the ${count === 1 ? "line" : "lines"} marked for review first` +
+          `${count ? ` (${count} to check)` : ""}.`
+        );
+      }
+      if (key === "not_ready") {
+        return "The basket isn't ready to approve. Build it again, or check it first.";
+      }
+      return REASONS[key] || "The basket can't be approved right now.";
+    }
+
+    /** The name of a product of the basket, for the lines a dry run says moved or went. */
+    _productName(uid) {
+      for (const line of this._basket?.lines || []) {
+        if (line.product.uid === uid) {
+          return line.foods.join(" + ");
+        }
+      }
+      return uid ? String(uid) : "A line";
+    }
+
+    _percent(value) {
+      const number = Number(value);
+      return Number.isFinite(number)
+        ? `${number > 0 ? "+" : ""}${this._formatters().number.format(number)}%`
+        : "";
+    }
+
+    _expiry(approval) {
+      return (
+        `${esc(this._when(approval.expires_at))} ` +
+        `(in <span data-countdown="${esc(approval.expires_at)}">` +
+        `${esc(this._remaining(approval.expires_at))}</span>)`
+      );
+    }
+
+    /** The lines a dry run found moved or gone, as a list. */
+    _movedLines(result) {
+      const items = [];
+      for (const line of result?.moved || []) {
+        items.push(
+          `${esc(this._productName(line.product_uid))}: ${esc(this._money(line.from))} → ` +
+            `${esc(this._money(line.to))}${line.pct != null ? ` (${esc(this._percent(line.pct))})` : ""}`,
+        );
+      }
+      for (const line of result?.missing || []) {
+        items.push(`${esc(this._productName(line.product_uid))}: can't be bought now`);
+      }
+      return items.length ? `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>` : "";
+    }
+
+    /** What the approval came to, above the lines (nothing before Approve). */
+    _approvalPanel(basket) {
+      const approval = basket.approval;
+      const result = basket.result;
+      const who = approval
+        ? `Approved by ${esc(approval.approver_name || "an approver")}, ` +
+          `${esc(this._when(approval.approved_at))}.`
+        : "";
+      const panel = (tone, lead, ...more) =>
+        `<div class="panel tone-${tone}" role="status"><div class="lead">${lead}</div>` +
+        `${more.filter(Boolean).map((text) => `<div>${text}</div>`).join("")}</div>`;
+      switch (basket.status) {
+        case "approved":
+        case "filling":
+          return approval
+            ? panel(
+              "info",
+              "Checking today's prices with a dry run…",
+              `${who} Nothing is bought, and nothing is put in a trolley. The buttons are off ` +
+                `until it is done.`,
+              `The approval runs out ${this._expiry(approval)}.`,
+            )
+            : "";
+        case "dry_run_done": {
+          const said = result
+            ? result.summary.replace(/^Would/, "would")
+            : "would fill the basket";
+          const prices =
+            result && result.difference
+              ? `Prices now: ${this._money(result.total)} for the goods, against ` +
+                `${this._money(result.approved_total)} approved ` +
+                `(${this._percent(result.drift_pct)}).`
+              : "";
+          return panel(
+            "success",
+            `Dry run: ${esc(said)}. Nothing was bought.`,
+            who,
+            approval ? `The approval runs out ${this._expiry(approval)}.` : "",
+            prices,
+            this._movedLines(result),
+          );
+        }
+        case "needs_reapproval":
+          return panel(
+            "warning",
+            "Approve again: the basket needs another look.",
+            esc(approval?.message || "Prices or stock changed since the basket was built."),
+            this._movedLines(result),
+            result && result.difference
+              ? `${esc(this._money(result.approved_total))} approved, ` +
+                `${esc(this._money(result.total))} now for the goods.`
+              : "",
+            "Nothing was bought. Build the basket again, check it, then approve it again.",
+          );
+        case "blocked":
+          return panel(
+            "error",
+            "The shop's trolley can't be used right now.",
+            esc(approval?.message || ""),
+            "Either the shop's trolley isn't empty, or an order is being amended. Nothing was " +
+              "written to the shop. Empty the trolley or finish the amendment in the shop " +
+              "itself, then build the basket again.",
+          );
+        case "failed":
+          return approval
+            ? panel(
+              "error",
+              "The dry run failed. Nothing was bought.",
+              esc(approval.message || basket.error || ""),
+              "Build the basket again to try once more.",
+            )
+            : "";
+        case "cancelled":
+          return panel(
+            "neutral",
+            "This basket was cancelled. Nothing was bought.",
+            "Build the basket again to start a new one. The choices made on this basket are " +
+              "not carried over.",
+          );
+        case "expired":
+          return panel(
+            "neutral",
+            "The approval ran out. Nothing was bought.",
+            approval ? `It was approved ${esc(this._when(approval.approved_at))} by ` +
+              `${esc(approval.approver_name || "an approver")} and ran out ` +
+              `${esc(this._when(approval.expires_at))}.` : "",
+            "Build the basket again, check it, and approve the new one.",
+          );
+        default:
+          return "";
+      }
+    }
+
+    /** The buttons at the bottom: Approve and Cancel for an approver, or why not. */
+    _footer(basket) {
+      if (basket.total == null) {
+        return "";
+      }
+      const status = basket.status;
+      const approver = this._isApprover(basket);
+      const busy = this._busy.has(APPROVAL);
+      const off = !this._live || this._offline || busy || APPROVING.includes(status);
+      const working = busy || APPROVING.includes(status);
+      const canCancel =
+        ["ready", "review", "dry_run_done", "needs_reapproval", "blocked"].includes(status) ||
+        (status === "failed" && Boolean(basket.approval)) ||
+        APPROVING.includes(status);
+      const asking = this._asking;
+      let body = "";
+      if (asking && asking.kind === "approve") {
+        body = this._confirmApprove(basket, off);
+      } else if (asking && asking.kind === "cancel") {
+        body = this._confirmCancel(off);
+      } else if (!["ready", "review"].includes(status)) {
+        body = "";
+      } else if (basket.can_approve && !approver) {
+        body = `<div class="reason">${esc(REASONS.not_an_approver)}</div>`;
+      } else if (!basket.can_approve) {
+        body =
+          `<div class="reason${basket.approve_reason === "over_limit" ? " over" : ""}">` +
+          `${esc(this._reason(basket))}</div>`;
+      }
+      const buttons = [];
+      if (!asking && approver) {
+        if (basket.can_approve) {
+          buttons.push(
+            button(
+              "ask",
+              `Approve ${this._money(basket.spend)}`,
+              { decision: "approve" },
+              off,
+              ' class="filled"',
+            ),
+          );
+        }
+        if (canCancel) {
+          buttons.push(button("ask", "Cancel basket", { decision: "cancel" }, off, ' class="danger"'));
+        }
+        if (working) {
+          buttons.push(`<span class="working">Working…</span>`);
+        }
+      }
+      const actions = buttons.length ? `<div class="buttons">${buttons.join("")}</div>` : "";
+      const error = this._error(APPROVAL);
+      if (!body && !actions && !error) {
+        return "";
+      }
+      return `<div class="footer">${body}${actions}${error}</div>`;
+    }
+
+    _confirmApprove(basket, off) {
+      const slot = basket.slot || basket.slot_id;
+      const detail = [`${this._money(basket.spend)} in all`];
+      if (basket.delivery != null) {
+        detail.push(`goods ${this._money(basket.total)} and delivery ${this._money(basket.delivery)}`);
+      }
+      return `
+        <div class="confirm" role="group" aria-label="Approve the basket?">
+          <div class="name">Approve this basket?</div>
+          <div>${esc(basket.shop || basket.retailer || "")}${slot ? ` · ${esc(slot)}` : ""}:
+            ${esc(detail.join(", "))}, basket ${esc(basket.fingerprint)}.</div>
+          <div class="dim small">Approving runs a dry run: today's prices and stock are checked
+            against what you approve, and nothing is bought or put in a trolley. If a price has
+            moved a lot, or a product is gone, you will be asked to approve again.</div>
+          <div class="buttons">
+            ${button("approve", "Yes, approve", {}, off, ' class="filled"')}
+            ${button("unask", "Not yet", { decision: "approve" }, false)}
+          </div>
+        </div>`;
+    }
+
+    _confirmCancel(off) {
+      return `
+        <div class="confirm" role="group" aria-label="Cancel the basket?">
+          <div class="name">Cancel this basket?</div>
+          <div class="dim small">The basket is given up and nothing is bought. The choices made on
+            it are dropped; build the basket again to start over.</div>
+          <div class="buttons">
+            ${button("cancel", "Yes, cancel the basket", {}, off, ' class="danger"')}
+            ${button("unask", "Keep it", { decision: "cancel" }, false)}
+          </div>
+        </div>`;
     }
 
     _error(key) {
@@ -1299,7 +1758,8 @@
       name: "Groceries basket",
       description:
         "The supermarket basket Tandoor Groceries built: check it line by line, change " +
-        "products, packs and search words, or leave foods out.",
+        "products, packs and search words, or leave foods out; approvers can approve it (a dry " +
+        "run) or cancel it.",
       preview: true,
       documentationURL: "https://github.com/martimarkov/ha-tandoor-groceries",
     });
