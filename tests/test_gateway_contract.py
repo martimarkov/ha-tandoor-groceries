@@ -41,7 +41,6 @@ from custom_components.tandoor_groceries.basket.matching import Flag
 from custom_components.tandoor_groceries.basket.memory import RememberedProduct
 from custom_components.tandoor_groceries.gateway.api import (
     GatewayAuthError,
-    GatewayBusy,
     GatewayClient,
     GatewayConflict,
     GatewayJobLost,
@@ -345,11 +344,11 @@ async def test_reads_a_dry_prepare_and_every_refusal(
     }
     assert (await client.basket(FAKE)).items == ()  # dry wrote nothing
 
-    # A second prepare within 5 minutes.
-    with pytest.raises(GatewayBusy) as busy:
-        await client.prepare(proposal.prepare_body(approval, "dry", 150))
-    assert busy.value.reason == "too_soon"
-    assert busy.value.retry_after_s is not None and 0 < busy.value.retry_after_s <= 300
+    # Dry runs are not spaced (gateway 0.2.6): another one at once is accepted, as every
+    # Approve needs one. Only a prepare that can write waits 5 minutes (the trolley test).
+    again = await client.prepare(proposal.prepare_body(f"{approval}-again", "dry", 150))
+    second = await client.wait_job(again.job_id, interval=0.2, timeout=30)
+    assert PrepareResult.from_api(second.result or {}).fingerprint == proposal.fingerprint
 
     # Jobs it never had; trolleys it never filled; slots it may not book at this cap.
     with pytest.raises(GatewayJobLost):

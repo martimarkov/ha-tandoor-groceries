@@ -9,9 +9,10 @@
   reason in ``slots_error``; a chosen slot that is no longer offered is dropped;
 - **the last basket** (``proposal``), when it was built, and **the status**: ``idle`` (none yet),
   ``building``, ``review`` (built, and something needs a look: ``Proposal.to_check``),
-  ``ready`` (built, nothing to check; new products don't count, as approving confirms them; C3
-  adds approving it) or ``failed``, with the error in plain words ("Sainsbury's needs a new
-  login").
+  ``ready`` (built, nothing to check; new products don't count, as approving confirms them) or
+  ``failed``, with the error in plain words ("Sainsbury's needs a new login"). Approving (C3,
+  below) adds ``approved``, ``filling``, ``dry_run_done``, ``needs_reapproval``, ``blocked``,
+  ``cancelled`` and ``expired``;
 
 A build reads Tandoor's shopping list and Pantry again, then takes the lines the to-do list shows
 (shopping/items.py ``current_items``), the product memory, the shop, the slot and the options'
@@ -39,13 +40,16 @@ change puts the basket together again (builder.py ``Proposal.changed``: the tota
 and the fingerprint follow), sets ``review`` or ``ready`` (a failed build's status stays), saves
 and tells the listeners. Changes are made one at a time, never during a build: one asked for
 meanwhile is refused. "We have it" during a build applies to the basket shown and to the one
-being built. A new build starts without any of the card's decisions; what was remembered stays.
+being built. A new build keeps "Just this week", the packs and the "check units" decisions,
+until the basket is cancelled or expires; what was remembered stays.
 A basket saved by version 0.1 can't be changed: build it again.
 
-All of it is saved in ``.storage/tandoor_groceries.<entry id>.basket``, so the basket and the
-choices outlive a restart. Its version is 1.2: 1.1 (0.1) kept no shopping lines, sourcing or
-decisions, and ``migrate`` reads it as a basket that can be shown but not changed. 0.1 reads
-1.2 as it is, so going back a version keeps working.
+All of it is saved in ``.storage/tandoor_groceries.<entry id>.basket``, so the basket, the
+choices and the approval outlive a restart. Its version is 1.3: 1.1 (0.1) kept no shopping
+lines, sourcing or decisions, and ``migrate`` reads it as a basket that can be shown but not
+changed; 1.2 kept no approval. An approval found ``approved`` or ``filling`` after a restart is
+``failed`` (nothing was written); ``dry_run_done`` keeps its timer, or is ``expired``. 0.1 and
+0.2 read 1.3 as it is, so going back a version keeps working.
 """
 
 from __future__ import annotations
