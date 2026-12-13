@@ -32,6 +32,7 @@ the tap is refused and logged. Nothing else in the event is trusted.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -189,6 +190,13 @@ class BasketNotifier:
             or event.fingerprint != proposal.fingerprint  # it changed since
             or event.fingerprint == self._sent_ready
         ):
+            return
+        # The event is sent while the build is finishing, and a build in progress would refuse.
+        for _ in range(100):
+            if not runner.building:
+                break
+            await asyncio.sleep(0)
+        if event.fingerprint != proposal.fingerprint or runner.proposal is not proposal:
             return
         self._sent_ready = event.fingerprint
         refusal = runner.approve_refusal()
