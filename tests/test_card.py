@@ -8,6 +8,7 @@ Assistant shows it working in a browser.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from http import HTTPStatus
@@ -21,6 +22,9 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.tandoor_groceries import CARD_FILE
+from custom_components.tandoor_groceries import websocket
+from custom_components.tandoor_groceries.basket import runner
+from custom_components.tandoor_groceries.basket.runner import Status
 from custom_components.tandoor_groceries.const import CARD_URL, DOMAIN
 
 from .test_basket import reload
@@ -94,3 +98,70 @@ def test_the_card_is_valid_javascript() -> None:
     )
 
     assert result.returncode == 0, result.stderr
+
+
+# -- what the card says about approving (C3c) ----------------------------------------------------
+#
+# The card is plain JavaScript with no test harness, so these read its source: a status or a
+# refusal that Home Assistant can send must not fall through to nothing. The dev Home Assistant
+# run (README, "The basket card") shows each state in a browser.
+
+APPROVE_REASONS = (
+    runner.BUILD_RUNNING,
+    runner.NO_BASKET,
+    runner.BASKET_CLOSED,
+    runner.APPROVAL_RUNNING,
+    runner.BASKET_OUTDATED,
+    runner.NO_APPROVERS,
+    runner.NEEDS_A_LOOK,
+    runner.ALREADY_APPROVED,
+    runner.NOT_READY,
+    runner.EMPTY_BASKET,
+    runner.SLOT_PRICE_UNKNOWN,
+    runner.OVER_LIMIT,
+    runner.NOT_AN_APPROVER,
+)
+
+
+def test_the_card_reads_the_event_version_the_websocket_sends() -> None:
+    match = re.search(r"const VERSION = (\d+);", CARD_FILE.read_text())
+
+    assert match is not None
+    assert int(match.group(1)) == websocket.MESSAGE_VERSION
+
+
+@pytest.mark.parametrize("key", APPROVE_REASONS)
+def test_every_reason_approve_can_be_refused_has_a_text_on_the_card(key: str) -> None:
+    source = CARD_FILE.read_text()
+
+    # In the card's table of reasons, or worded in code (over the limit, needs a look, not ready).
+    assert re.search(rf"\b{key}\b", source), key
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        Status.APPROVED,
+        Status.FILLING,
+        Status.DRY_RUN_DONE,
+        Status.NEEDS_REAPPROVAL,
+        Status.BLOCKED,
+        Status.CANCELLED,
+        Status.EXPIRED,
+        Status.FAILED,
+    ],
+)
+def test_every_state_after_approving_has_a_panel_and_a_header_chip(status: Status) -> None:
+    source = CARD_FILE.read_text()
+
+    assert f'case "{status.value}"' in source  # the panel
+    assert re.search(rf"\b{status.value}: \[", source)  # the chip beside the total
+
+
+def test_the_card_approves_and_cancels_through_the_actions_and_asks_first() -> None:
+    source = CARD_FILE.read_text()
+
+    assert '"approve_basket", { fingerprint: asking.fingerprint }' in source  # as looked at
+    assert '"cancel_basket"' in source
+    assert "Yes, approve" in source
+    assert "Approve comes with the next version" not in source
