@@ -200,16 +200,20 @@ and refuse any other address.
 ### A development Home Assistant
 
 To try the integration in a real Home Assistant without touching the house one,
-run Home Assistant 2026.12.0 from this repo's environment:
+run Home Assistant's own Docker image (2026.12.2) with this repo's integration
+mounted into it, as the container `tandoor-groceries-dev-ha`. It needs
+[Docker Desktop](https://www.docker.com/products/docker-desktop/) running; the first
+start downloads the image (3.6 GB on disk).
 
 ```shell
-scripts/dev-ha.sh                                  # leave running; web interface at http://127.0.0.1:8124
+scripts/dev-ha.sh                                  # start it: web interface at http://127.0.0.1:8124
+scripts/dev-ha.sh logs                             # follow its log
+scripts/dev-ha.sh stop                             # stop it (the image and dev/ha-config stay)
 uv run python scripts/dev_ha.py onboard            # first time only: creates the owner "dev"
 uv run python scripts/dev_ha.py add-tandoor        # adds a local test Tandoor (default user: sam)
 uv run python scripts/dev_ha.py status             # entries, open prompts, notices, list and sensors
 uv run python scripts/dev_ha.py items              # what todo.get_items returns
 uv run python scripts/dev_ha.py reauth             # answers a "token no longer works" prompt
-uv run python scripts/dev_ha.py stop
 ```
 
 Changing the list through Home Assistant, and playing "someone in Tandoor":
@@ -255,24 +259,29 @@ uv run python scripts/dev_ha.py basket                        # the Groceries de
 
 The basket card works in the development Home Assistant too: add a dashboard
 with a `custom:groceries-basket-card` card. Its script comes straight from
-`custom_components/tandoor_groceries/frontend/`, but the browser keeps it under
-the integration's version, so after a change to it reload the page bypassing
-the browser's cache (a hard reload).
+`custom_components/tandoor_groceries/frontend/` (mounted into the container), but
+the browser keeps it under the integration's version, so after a change to it
+reload the page bypassing the browser's cache (a hard reload).
 
 - Its configuration is `dev/ha-config/configuration.yaml`, deliberately minimal:
   no `default_config` and nothing that searches for or talks to devices on the
   network. Everything else in `dev/ha-config` is written at run time and ignored
   by git, including the dev login (`dev/ha-config/.dev-login.json`, a random
   password) and the stored Tandoor token.
-- It listens on 127.0.0.1:8124 only. Since 2026.12 Home Assistant keeps its web
-  server settings in `.storage/http` rather than `configuration.yaml`, so the start
-  script writes them there before each start (`dev_ha.py prepare`).
+- The container is published on 127.0.0.1:8124 only. `custom_components/tandoor_groceries`
+  is mounted into it, so a change to the integration needs only a restart
+  (`scripts/dev-ha.sh stop`, then `scripts/dev-ha.sh`). Since 2026.12 Home Assistant
+  keeps its web server settings in `.storage/http` rather than `configuration.yaml`,
+  so the start script writes them there before each start (`dev_ha.py prepare`).
+- Inside the container this Mac is `host.docker.internal`. `add-tandoor`, `reauth`
+  and `gateway` take Tandoor and the gateway on `127.0.0.1` or `localhost` only, and
+  give Home Assistant the same address with `host.docker.internal` instead
+  (`http://127.0.0.1:8080` becomes `http://host.docker.internal:8080`).
 - `add-tandoor` and `reauth` read the test users' tokens from MealSwipe's local
-  Tandoor (`TANDOOR_TOKENS_FILE` overrides the path) or take `--token-file`, and
-  only accept a Tandoor on `127.0.0.1` or `localhost`.
-- It runs with `--skip-pip`, so at start-up a dozen built-in integrations that need
-  extra packages (ffmpeg, text-to-speech, the voice assistant and others) log
-  errors and don't load. That is expected and harmless here.
+  Tandoor (`TANDOOR_TOKENS_FILE` overrides the path) or take `--token-file`.
+- There is no recorder, so the web page's history and logbook are empty, and the
+  browser's console shows one "Unknown command" for `recorder/info`. That is
+  expected here.
 - Onboarding turns off the built-in Marketplace (HACS), which otherwise downloads
   its catalogue (about 6 MB) from GitHub.
 
