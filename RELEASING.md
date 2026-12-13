@@ -121,9 +121,8 @@ git clone --branch "$(git branch --show-current)" . "$dir"
 cd "$dir" && uv sync --locked --no-default-groups --group dev && uv run --no-sync pytest
 ```
 
-In the working copy itself, the first step removes the `dev-ha` packages if they were
-installed; `scripts/dev-ha.sh` installs them again when it starts. The live tests
-(`uv run pytest -m live`) need the local test Tandoor and never run on GitHub; see the README.
+The live tests (`uv run pytest -m live`) need the local test Tandoor and never run on GitHub;
+see the README.
 
 ### HACS
 

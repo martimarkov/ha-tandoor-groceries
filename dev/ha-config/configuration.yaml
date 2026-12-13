@@ -1,13 +1,14 @@
-# A development Home Assistant for this integration only. Start it with scripts/dev-ha.sh.
+# A development Home Assistant for this integration only, in Docker. Start it with
+# scripts/dev-ha.sh.
 #
 # It is deliberately minimal: no default_config, and nothing that looks for or talks to devices
-# on the network (no zeroconf, ssdp, dhcp, bluetooth, usb, cloud, homekit or mobile_app). It
-# listens on 127.0.0.1:8124 only, so nothing else on the home network can reach it either.
+# on the network (no zeroconf, ssdp, dhcp, bluetooth, usb, cloud, homekit or mobile_app). Its
+# container is published on 127.0.0.1:8124 only, so nothing else on the network can reach it.
 #
 # There is no "http:" section on purpose. Home Assistant 2026.12 keeps the web server's address
-# and port in .storage/http and only copies an http: section there once, as a trial that falls
-# back to every network interface on port 8123 unless confirmed within 5 minutes. The start
-# script writes .storage/http itself (scripts/dev_ha.py prepare) before every start.
+# and port in .storage/http and only copies an http: section there once, as a trial that has to
+# be confirmed within 5 minutes. The start script writes .storage/http itself (scripts/dev_ha.py
+# prepare: port 8123 in the container) before every start.
 # Everything else in this folder is written by Home Assistant or scripts/dev_ha.py and is
 # ignored by git (see .gitignore), including the dev login in .dev-login.json.
 

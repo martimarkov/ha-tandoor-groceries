@@ -43,7 +43,7 @@ def frontend(hass: HomeAssistant) -> list[tuple[str, str]]:
 
     The integration depends on the frontend to load its basket card on every dashboard. The real
     one serves the web interface from the home-assistant-frontend package, which the tests don't
-    install (only the development Home Assistant does: pyproject.toml's dev-ha group). This one
+    install (the development Home Assistant has it in its Docker image). This one
     keeps only the extra scripts integrations add (``frontend.add_extra_js_url``); the list it
     returns records each change to them, as ("added", url).
     """

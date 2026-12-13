@@ -18,8 +18,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.14"
-      # Only the "dev" group (pytest-homeassistant). "dev-ha" holds the Home Assistant
-      # frontend for the development Home Assistant, which the tests don't need.
+      # Only the "dev" group (pytest-homeassistant), the one dependency group there is.
       - name: Install test dependencies
         run: uv sync --locked --no-default-groups --group dev
       # --no-sync keeps the environment just installed. The live tests stay out:

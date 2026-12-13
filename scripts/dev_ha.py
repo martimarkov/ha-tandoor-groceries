@@ -1,4 +1,4 @@
-"""Drive the development Home Assistant (scripts/dev-ha.sh) through its API.
+"""Drive the development Home Assistant (scripts/dev-ha.sh, in Docker) through its API.
 
     uv run python scripts/dev_ha.py prepare        before each start (scripts/dev-ha.sh runs it)
     uv run python scripts/dev_ha.py onboard        once, after the first start
@@ -6,7 +6,7 @@
     uv run python scripts/dev_ha.py status         entries, open flows (reauth), repair notices
     uv run python scripts/dev_ha.py items          the shopping list, as todo.get_items gives it
     uv run python scripts/dev_ha.py reauth         answer a reauth prompt with a local test token
-    uv run python scripts/dev_ha.py stop           stop Home Assistant
+    uv run python scripts/dev_ha.py stop           stop Home Assistant (and so its container)
 
 Changing the list through Home Assistant (each prints "done" or Home Assistant's error):
 
@@ -52,12 +52,13 @@ test Tandoor directly, as the test user (``--user``, default sam), to play "some
     uv run python scripts/dev_ha.py tandoor amount 101 3      set an entry's amount
     uv run python scripts/dev_ha.py tandoor pantry            the Pantry: entries, notes, on hand
 
-``prepare`` pins Home Assistant's web server to 127.0.0.1:8124. Since 2026.12 Home Assistant keeps
-its HTTP settings in .storage/http, not configuration.yaml: an ``http:`` YAML section is copied
-there once as a trial that has to be confirmed in the web interface within 5 minutes, and if it
-isn't, Home Assistant falls back to its default of every network interface on port 8123. So
-``prepare`` writes the stored settings itself, as the confirmed ones, before every start, and
-refuses to go on if Home Assistant is already running.
+``prepare`` writes Home Assistant's web server settings: port 8123 inside the container, which
+scripts/dev-ha.sh publishes on 127.0.0.1:8124 only. Since 2026.12 Home Assistant keeps its HTTP
+settings in .storage/http, not configuration.yaml: an ``http:`` YAML section is copied there once
+as a trial that has to be confirmed in the web interface within 5 minutes. So ``prepare`` writes
+the stored settings itself, as the confirmed ones, before every start (replacing the 127.0.0.1
+pin of the time the development Home Assistant ran on the Mac itself), and refuses to go on if
+Home Assistant is already running.
 
 ``onboard`` creates the owner user "dev" with a random password and keeps the password and a
 refresh token in dev/ha-config/.dev-login.json (mode 0600, ignored by git); the other commands
@@ -68,8 +69,10 @@ read the HACS catalogue from GitHub.
 ``add-tandoor`` and ``reauth`` take the token of a test user (``--user``, default sam) of the
 local test Tandoor from its tokens file (MealSwipe's dev/tandoor/.tokens.json, or the file named
 by TANDOOR_TOKENS_FILE), or from a file holding just a token (``--token-file``). Only 127.0.0.1
-and localhost are accepted, for Home Assistant and for Tandoor. Nothing here prints a password
-or a token.
+and localhost are accepted, for Home Assistant, Tandoor and the gateway. Home Assistant runs in a
+container, where this Mac is ``host.docker.internal``: the addresses it is given for Tandoor and
+the gateway say that instead (``http://127.0.0.1:8080`` becomes
+``http://host.docker.internal:8080``). Nothing here prints a password or a token.
 """
 
 from __future__ import annotations
@@ -94,9 +97,12 @@ CLIENT_ID = f"{HA_URL}/"
 CONFIG_DIR = ROOT / "dev" / "ha-config"
 LOGIN_FILE = CONFIG_DIR / ".dev-login.json"
 HTTP_STORE = CONFIG_DIR / ".storage" / "http"
-# Home Assistant 2026.12.0's HTTP settings store (homeassistant/components/http/config.py),
-# with the address and port pinned.
-HTTP_BIND = {"server_host": ["127.0.0.1"], "server_port": 8124}
+# Home Assistant 2026.12's HTTP settings store (homeassistant/components/http/config.py): its
+# default port, on every interface of the container. scripts/dev-ha.sh publishes it on this Mac's
+# 127.0.0.1:8124 only.
+HTTP_BIND = {"server_port": 8123}
+# This Mac, as Home Assistant's container (Docker Desktop) reaches it.
+DOCKER_HOST = "host.docker.internal"
 HTTP_DEFAULTS = {
     "cors_allowed_origins": ["https://cast.home-assistant.io"],
     "login_attempts_threshold": -1,
@@ -122,6 +128,11 @@ def local_only(url: str) -> str:
     if URL(url).host not in ("127.0.0.1", "localhost"):
         sys.exit(f"Refusing {url}: only 127.0.0.1 or localhost")
     return url
+
+
+def in_container(url: str) -> str:
+    """The address Home Assistant, in its container, uses for ``url`` on this Mac."""
+    return str(URL(local_only(url)).with_host(DOCKER_HOST))
 
 
 def tandoor_login(user: str, token_file: Path | None) -> tuple[str, str]:
@@ -204,7 +215,7 @@ class DevHA:
 
 
 def prepare() -> None:
-    """Pin the web server to 127.0.0.1:8124 in .storage/http, as the confirmed settings."""
+    """Store the web server's settings (port 8123 in the container) as the confirmed ones."""
     with socket.socket() as probe:
         probe.settimeout(1)
         if probe.connect_ex(("127.0.0.1", 8124)) == 0:
@@ -215,14 +226,16 @@ def prepare() -> None:
     stable = data.get("stable") or {}
     if (
         all(stable.get(key) == value for key, value in HTTP_BIND.items())
+        and "server_host" not in stable
         and data.get("pending") is None
         and data.get("yaml_migration_done") is True
     ):
-        print("HTTP: 127.0.0.1:8124")
+        print("HTTP: port 8123 in the container, 127.0.0.1:8124 on this Mac")
         return
 
     now = datetime.now(UTC).isoformat()
-    pinned = {**HTTP_DEFAULTS, **stable, **HTTP_BIND, "created_at": now}
+    kept = {key: value for key, value in stable.items() if key != "server_host"}
+    pinned = {**HTTP_DEFAULTS, **kept, **HTTP_BIND, "created_at": now}
     pinned |= {"error": None, "error_message": None}
     HTTP_STORE.parent.mkdir(parents=True, exist_ok=True)
     HTTP_STORE.write_text(
@@ -239,7 +252,7 @@ def prepare() -> None:
     )
     HTTP_STORE.chmod(0o600)
     was = f"{stable.get('server_host', ['all interfaces'])}:{stable.get('server_port')}"
-    print(f"HTTP: pinned to 127.0.0.1:8124 in {HTTP_STORE.relative_to(ROOT)} (was {was})")
+    print(f"HTTP: port 8123 in {HTTP_STORE.relative_to(ROOT)} (was {was})")
 
 
 async def onboard(ha: DevHA, _args: argparse.Namespace) -> None:
@@ -327,7 +340,7 @@ def gateway_login(args: argparse.Namespace) -> dict[str, str]:
     if args.gateway_token_file is None:
         sys.exit("Give the gateway's token in a file: --gateway-token-file FILE")
     return {
-        "gateway_url": local_only(args.gateway),
+        "gateway_url": in_container(args.gateway),
         "gateway_token": args.gateway_token_file.read_text().strip(),
     }
 
@@ -339,7 +352,9 @@ async def add_tandoor(ha: DevHA, args: argparse.Namespace) -> None:
     if status != 200:
         sys.exit(f"Starting the setup failed: HTTP {status}: {flow}")
     path = f"/api/config/config_entries/flow/{flow['flow_id']}"
-    status, result = await ha.rest("POST", path, {"url": base_url, "api_token": token})
+    status, result = await ha.rest(
+        "POST", path, {"url": in_container(base_url), "api_token": token}
+    )
     if result.get("step_id") == "gateway":
         # The gateway step: filled in with --gateway, else skipped.
         answer = gateway_login(args) if args.gateway else {}
@@ -350,7 +365,7 @@ async def add_tandoor(ha: DevHA, args: argparse.Namespace) -> None:
             return
     if result.get("type") == "create_entry":
         entry = result["result"]
-        print(f"Added '{entry['title']}' ({entry['entry_id']}) for {base_url}")
+        print(f"Added '{entry['title']}' ({entry['entry_id']}) for {in_container(base_url)}")
     else:
         print(f"Not added: {result.get('type')} {result.get('reason') or result.get('errors')}")
 

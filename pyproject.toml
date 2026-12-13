@@ -14,11 +14,6 @@ dev = [
     # which stopped at Home Assistant 2026.10.4. Keep it on the Home Assistant version we run.
     "pytest-homeassistant==2026.12.0",
 ]
-# Only for the development Home Assistant (scripts/dev-ha.sh runs "uv run --group dev-ha"): its
-# web interface, the version Home Assistant 2026.12.0 asks for. The tests don't need it.
-dev-ha = [
-    "home-assistant-frontend==20261125.4",
-]
 
 [tool.uv]
 package = false
