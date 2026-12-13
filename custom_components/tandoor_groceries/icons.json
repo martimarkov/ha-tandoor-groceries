@@ -97,6 +97,12 @@
     },
     "set_search_words": {
       "service": "mdi:text-search"
+    },
+    "approve_basket": {
+      "service": "mdi:check-decagram"
+    },
+    "cancel_basket": {
+      "service": "mdi:close-circle-outline"
     }
   }
 }

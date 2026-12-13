@@ -51,13 +51,14 @@ decisions, and ``migrate`` reads it as a basket that can be shown but not change
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, tzinfo
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -71,18 +72,21 @@ from ..gateway.api import (
     GatewayAuthError,
     GatewayBusy,
     GatewayClient,
+    GatewayConflict,
     GatewayConnectionError,
     GatewayError,
+    GatewayModeCapped,
     GatewayNotSupported,
+    GatewayOverLimit,
     GatewayRequestError,
     GatewayTimeout,
     GatewayUpstreamError,
 )
-from ..gateway.models import Product, Slot
+from ..gateway.models import PrepareResult, Product, Slot
 from ..shopping.merge import ShoppingLine
 from ..tandoor.models import Food
-from ..options import Approver
-from .approval import Approval
+from ..options import Approver, notify_name
+from .approval import Approval, DryRunResult, plural, pounds, would_fill_text
 from .builder import (
     Decisions,
     Proposal,
@@ -112,6 +116,20 @@ PRODUCT_NOT_AVAILABLE = "product_not_available"
 CHANGE_FAILED = "change_failed"
 BASKET_CLOSED = "basket_closed"
 APPROVAL_RUNNING = "approval_running"
+NOT_AN_APPROVER = "not_an_approver"
+NO_APPROVERS = "no_approvers"
+STALE_FINGERPRINT = "stale_fingerprint"
+NEEDS_A_LOOK = "needs_a_look"
+NOT_READY = "not_ready"
+ALREADY_APPROVED = "already_approved"
+EMPTY_BASKET = "empty_basket"
+SLOT_PRICE_UNKNOWN = "slot_price_unknown"
+OVER_LIMIT = "over_limit"
+MODE_REFUSED = "mode_refused"
+GATEWAY_OVER_LIMIT = "gateway_over_limit"
+GATEWAY_BUSY = "gateway_busy"
+APPROVE_FAILED = "approve_failed"
+NOTHING_TO_CANCEL = "nothing_to_cancel"
 
 MAX_LINE_QUANTITY = 20
 """The most packs a line can be set to on the card."""
@@ -136,6 +154,52 @@ def storage_key(entry_id: str) -> str:
 def basket_signal(entry_id: str) -> str:
     """The dispatcher signal sent after every change to a config entry's basket."""
     return f"{DOMAIN}_basket_changed_{entry_id}"
+
+
+def event_signal(entry_id: str) -> str:
+    """The dispatcher signal sent with a ``BasketEvent`` when the basket became ready, or an
+    approval came to a result."""
+    return f"{DOMAIN}_basket_event_{entry_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class BasketEvent:
+    """What the notifications (C3b) listen for, sent with ``event_signal``.
+
+    - ``kind`` ``ready``: a build or a change left the basket ``ready`` (nothing needs a look;
+      it can be approved). Also sent when a change gives an already ready basket a new
+      fingerprint; a notification about the old one is refused from then on;
+    - ``kind`` ``approval``: an approval came to a result, or the basket was given up: ``status``
+      is ``dry_run_done``, ``needs_reapproval``, ``blocked``, ``failed``, ``expired`` or
+      ``cancelled``; ``approval`` is the record (who approved, the result, ``message`` in plain
+      words) when there is one.
+    """
+
+    kind: Literal["ready", "approval"]
+    status: Status
+    fingerprint: str | None
+    """The basket's full fingerprint."""
+    approval: Approval | None = None
+    message: str | None = None
+    """Why, in plain words, for ``needs_reapproval``, ``blocked`` and ``failed``."""
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """Why the basket can't be approved now: a translation key (strings.json "exceptions") with
+    its placeholders, and the numbers behind it for the card."""
+
+    key: str
+    placeholders: dict[str, str] = field(default_factory=dict)
+    over_by: Decimal | None = None
+
+    def error(self) -> ServiceValidationError:
+        """The error to raise."""
+        return ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key=self.key,
+            translation_placeholders=self.placeholders,
+        )
 
 
 def migrate(major: int, minor: int, data: Any) -> Any:
@@ -231,6 +295,55 @@ class SlotChoice:
 
 class _Failed(Exception):
     """A build can't go on; the message is in plain words."""
+
+
+class _Refused(Exception):
+    """The gateway refused the dry run before it started: the basket stays as it was."""
+
+    def __init__(self, error: ServiceValidationError) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+class _Ended(Exception):
+    """The approval came to an end other than a clean dry run: ``blocked`` (the trolley or an
+    order), ``needs_reapproval`` (a total now over the gateway's limit) or ``failed``."""
+
+    def __init__(
+        self, status: Status, message: str, fails: bool, cause: Exception | None = None
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.fails = fails
+        """Home Assistant raises an error for it, as for a failed build."""
+        self.cause = cause
+
+
+def _is_fingerprint_of(proposal: Proposal, fingerprint: str) -> bool:
+    """The basket's fingerprint, in full or its first characters (8 at least)."""
+    text = fingerprint.strip().lower()
+    return len(text) >= 8 and proposal.fingerprint.startswith(text)
+
+
+def _reapproval_text(result: DryRunResult, limit: Decimal) -> str:
+    """Why the dry run needs approving again, in plain words."""
+    parts: list[str] = []
+    reasons = set(result.reasons)
+    if "drift" in reasons:
+        change = f", {result.drift_pct:+.1f}%" if result.drift_pct is not None else ""
+        parts.append(
+            f"Prices moved: {pounds(result.approved_total)} is now {pounds(result.total)}{change}"
+        )
+    if "missing" in reasons:
+        parts.append(f"{plural(len(result.missing), 'line')} can't be bought now")
+    if "price_unknown" in reasons:
+        parts.append("A price is unknown now")
+    if "over_limit" in reasons:
+        parts.append(
+            f"With delivery it comes to {pounds(result.spend)}, over your {pounds(limit)} limit"
+        )
+    return ". ".join(parts) or "Prices or stock changed since the basket was built"
 
 
 # -- plain words ------------------------------------------------------------------------------
@@ -426,6 +539,8 @@ class BasketRunner:
         self._building = False
         self._on_hand_meanwhile: set[int] = set()
         """Foods "We have it" was used on during the build running."""
+        self._on_hand_during_approval: set[int] = set()
+        """Foods "We have it" was used on while the basket was being approved."""
         self._listeners: list[Callable[[], None]] = []
 
         self.retailer = default_retailer
@@ -737,6 +852,8 @@ class BasketRunner:
             proposal.total,
             proposal.short_fingerprint,
         )
+        if self.status is Status.READY:
+            self._announce("ready")
         return proposal
 
     def _carry_over(self) -> Decisions | None:
@@ -783,6 +900,363 @@ class BasketRunner:
     async def _failed(self, message: str) -> None:
         self.status, self.error = Status.FAILED, message
         await self._save()
+
+    # -- approving (C3) -----------------------------------------------------------------------
+
+    def find_approver(self, who: str | None) -> Approver | None:
+        """The approver a Home Assistant user id, or a phone's notify service name, belongs to."""
+        if not who:
+            return None
+        phone = notify_name(who)
+        for approver in self._approvers:
+            if approver.user_id == who or (phone is not None and approver.notify == phone):
+                return approver
+        return None
+
+    def approve_refusal(self) -> Refusal | None:
+        """Why the basket can't be approved now, whoever asks; None when it can.
+
+        The one place the card's ``can_approve`` and Approve itself ask. In this order: a build
+        is running, there is no basket, it was given up or can't be changed, an approval is
+        running, nobody may approve, something needs a look, it was approved already, it isn't
+        ready, it holds nothing, its slot has no price, it is over the spending limit.
+        """
+        return self._structural_refusal() or self._content_refusal()
+
+    def _structural_refusal(self) -> Refusal | None:
+        if self._building:
+            return Refusal(BUILD_RUNNING)
+        if self.proposal is None:
+            return Refusal(NO_BASKET)
+        if self.closed:
+            return Refusal(BASKET_CLOSED)
+        if self.status in APPROVING:
+            return Refusal(APPROVAL_RUNNING)
+        if not self.proposal.editable:
+            return Refusal(BASKET_OUTDATED)
+        return None
+
+    def _content_refusal(self) -> Refusal | None:
+        proposal = self.proposal
+        if proposal is None:
+            return Refusal(NO_BASKET)
+        if not self._approvers:
+            return Refusal(NO_APPROVERS)
+        if self.status is Status.REVIEW or proposal.needs_review:
+            return Refusal(NEEDS_A_LOOK, {"count": str(proposal.to_check)})
+        if self.status is Status.DRY_RUN_DONE:
+            return Refusal(ALREADY_APPROVED)
+        if self.status is not Status.READY:
+            return Refusal(NOT_READY, {"status": self.status.value})
+        if not proposal.lines:
+            return Refusal(EMPTY_BASKET)
+        if proposal.slot_id is not None and proposal.slot_price is None:
+            return Refusal(SLOT_PRICE_UNKNOWN, {"slot": self.slot_label or proposal.slot_id})
+        over_by = proposal.spend - self._limit
+        if over_by > 0:
+            return Refusal(
+                OVER_LIMIT,
+                {
+                    "total": pounds(proposal.spend),
+                    "limit": pounds(self._limit),
+                    "over_by": pounds(over_by),
+                },
+                over_by,
+            )
+        return None
+
+    async def async_approve_as(self, approver: str | None, fingerprint: str) -> Approval:
+        """Approve the basket for this approver (a user id, or a phone's notify service name).
+
+        The one way in, for the ``approve_basket`` action (which passes the calling user's id;
+        an automation has none, and is refused) and for the notification's Approve button (C3b,
+        which passes the phone). ``fingerprint`` is the basket's, in full or its first 8 to 64
+        characters; an old basket's is refused. All the checks run in the lock, so they hold
+        when the dry run starts.
+
+        Then, in the lock: the lines' products are remembered as confirmed, the status goes
+        ``approved`` and ``filling``, and a dry ``prepare`` is sent through the gateway client
+        and waited for. Nothing is written at the shop. The answer decides the status:
+        ``dry_run_done``, or ``needs_reapproval`` for drift, a missing or unpriced line or a
+        total now over the limit; a 409 is ``blocked``; a gateway or shop failure is
+        ``failed``. Returns the approval record, which holds the result; raises
+        ``ServiceValidationError`` for a refusal (the status stays as it was) and
+        ``HomeAssistantError`` for a failure (the status is ``failed``).
+        """
+        who = self.find_approver(approver)
+        if who is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=NOT_AN_APPROVER
+            )
+        if self.status in APPROVING:  # refused at once, rather than after the dry run
+            raise Refusal(APPROVAL_RUNNING).error()
+        async with self._lock:
+            if (refusal := self._structural_refusal()) is not None:
+                raise refusal.error()
+            proposal = self.proposal
+            assert proposal is not None  # _structural_refusal has seen to it
+            if not _is_fingerprint_of(proposal, fingerprint):
+                raise Refusal(STALE_FINGERPRINT).error()
+            if (refusal := self._content_refusal()) is not None:
+                raise refusal.error()
+            try:
+                return await self._approve(who, proposal)
+            finally:
+                await self._apply_on_hand_meanwhile()
+
+    async def _approve(self, who: Approver, proposal: Proposal) -> Approval:
+        before = (self.status, self.error)
+        now = dt_util.utcnow()
+        user = await self._hass.auth.async_get_user(who.user_id)
+        approval = Approval(
+            approval_id=f"c3-{secrets.token_hex(8)}",
+            approver=who.user_id,
+            approver_name=user.name if user is not None else None,
+            fingerprint=proposal.fingerprint,
+            approved_at=now,
+            expires_at=now + self._approval_expiry,
+        )
+        self.approval = approval
+        self.status, self.error = Status.APPROVED, None
+        self._changed()
+        try:
+            await self._confirm_lines(proposal)
+            await self._save()
+        except Exception:
+            self.approval, (self.status, self.error) = None, before
+            await self._save()
+            self._changed()
+            raise
+        LOGGER.debug("Basket %s approved by %s", proposal.short_fingerprint, who.user_id)
+
+        self.status = Status.FILLING
+        self._changed()
+        try:
+            result = await self._dry_run(proposal, approval)
+        except _Refused as refused:  # nothing was started: the basket stays as it was
+            self.approval, (self.status, self.error) = None, before
+            await self._save()
+            self._changed()
+            raise refused.error from None
+        except _Ended as ended:
+            self.approval = replace(approval, message=ended.message)
+            self.status = ended.status
+            self.error = ended.message if ended.fails else None
+            await self._save()
+            self._changed()
+            self._announce("approval")
+            if ended.fails:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key=APPROVE_FAILED,
+                    translation_placeholders={"error": ended.message},
+                ) from ended.cause
+            return self.approval
+        self.approval = result
+        needs = bool(result.result and result.result.reasons) or result.message is not None
+        self.status = Status.NEEDS_REAPPROVAL if needs else Status.DRY_RUN_DONE
+        if self.status is Status.DRY_RUN_DONE:
+            if result.expires_at <= dt_util.utcnow():  # the dry run took longer than the approval
+                self.status, self.closed = Status.EXPIRED, True
+            else:
+                self._arm_expiry(result)
+        await self._save()
+        self._changed()
+        self._announce("approval")
+        return result
+
+    async def _confirm_lines(self, proposal: Proposal) -> None:
+        """Remember each line's product as confirmed (PLAN.md 5.2), for each of its foods."""
+        using: dict[int, tuple[Product, int | None]] = {}
+        for line in proposal.lines:
+            if proposal.is_confirmed(line):
+                continue
+            for food_id in line.food_ids:
+                fixed = await self._remember(proposal.retailer, food_id, line.product)
+                using[food_id] = (line.product, fixed)
+        if not using:
+            return
+        confirmed = _using(proposal, using)
+        if confirmed.fingerprint != proposal.fingerprint:
+            # Not expected: confirming keeps the products and packs. Never approve another basket.
+            raise Refusal(STALE_FINGERPRINT).error()
+        self.proposal = confirmed
+
+    async def _dry_run(self, proposal: Proposal, approval: Approval) -> Approval:
+        """Send the dry ``prepare``, wait for it, and read its answer (see ``async_approve_as``).
+
+        The limit the gateway holds the approved goods total to is Home Assistant's limit less
+        the delivery charge, which only Home Assistant knows; ``approved_total`` stays the goods
+        total, so the 10% drift test isn't skewed.
+        """
+        charge = proposal.slot_price or Decimal(0)
+        limit = max(self._limit - charge, Decimal("0.01"))
+        body = proposal.prepare_body(approval.approval_id, "dry", limit)
+        shop = self.shop(proposal.retailer)
+        try:
+            started = await self._client.prepare(body)
+        except GatewayError as err:
+            raise self._stopped(err, shop, started=False) from err
+        try:
+            job = await self._client.wait_job(started.job_id)
+            answer = PrepareResult.from_api(job.result or {})
+        except GatewayError as err:
+            raise self._stopped(err, shop, started=True) from err
+        except (KeyError, TypeError, ValueError, ArithmeticError) as err:
+            raise _Ended(
+                Status.FAILED, f"{shop}'s dry run answered in a way Home Assistant can't read", True
+            ) from err
+        return self._dry_run_result(proposal, approval, answer)
+
+    def _stopped(self, err: GatewayError, shop: str, *, started: bool) -> Exception:
+        """What a gateway error means for the approval: a refusal before anything started
+        (412, 422, 423), ``blocked`` (409), a total now over the gateway's limit
+        (``needs_reapproval``), or ``failed``."""
+        if isinstance(err, GatewayAuthError):
+            self._refused()
+        if not started:
+            if isinstance(err, GatewayModeCapped):
+                return _Refused(
+                    ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key=MODE_REFUSED,
+                        translation_placeholders={"cap": err.mode_cap or "dry"},
+                    )
+                )
+            if isinstance(err, GatewayOverLimit):
+                return _Refused(
+                    ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key=GATEWAY_OVER_LIMIT,
+                        translation_placeholders={
+                            "total": pounds(err.total) if err.total is not None else "?",
+                            "limit": pounds(err.limit) if err.limit is not None else "?",
+                        },
+                    )
+                )
+            if isinstance(err, GatewayBusy):
+                return _Refused(
+                    ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key=GATEWAY_BUSY,
+                        translation_placeholders={"shop": shop},
+                    )
+                )
+        if isinstance(err, GatewayConflict):
+            if err.code == "order_amend":
+                text = (
+                    f"A {shop} order is being amended, so the gateway won't touch the trolley. "
+                    "Finish or cancel the amendment, then build the basket again"
+                )
+            elif err.code == "trolley_not_empty":
+                text = (
+                    f"There are already items in the {shop} trolley. "
+                    "Empty it, then build the basket again"
+                )
+            else:
+                text = f"{shop}'s trolley isn't in a state the gateway will use: {err}"
+            return _Ended(Status.BLOCKED, text, False, err)
+        if isinstance(err, GatewayOverLimit):  # the prices rose past the limit during the dry run
+            total = pounds(err.total) if err.total is not None else "more"
+            limit = pounds(err.limit) if err.limit is not None else "the limit"
+            return _Ended(
+                Status.NEEDS_REAPPROVAL,
+                f"The basket now prices at {total}, over the gateway's limit of {limit}",
+                False,
+                err,
+            )
+        return _Ended(Status.FAILED, plain_error(err, shop), True, err)
+
+    def _dry_run_result(
+        self, proposal: Proposal, approval: Approval, answer: PrepareResult
+    ) -> Approval:
+        """The approval with the dry run's answer in it, and a message when it needs approving
+        again. The gateway's reasons (``drift``, ``missing``, ``price_unknown``) are kept; a
+        total that with the delivery charge is now over the limit adds ``over_limit``."""
+        if answer.mode != "dry" or answer.written or answer.fingerprint != proposal.fingerprint:
+            raise _Ended(
+                Status.FAILED,
+                "The gateway answered for another basket, so nothing was approved",
+                True,
+            )
+        goods = answer.repriced_total if answer.repriced_total is not None else proposal.total
+        delivery = proposal.slot_price
+        reasons = list(answer.reasons)
+        if answer.needs_reapproval and not reasons:
+            reasons.append("drift")
+        if goods + (delivery or Decimal(0)) > self._limit:
+            reasons.append("over_limit")
+        items = (answer.would_fill or {}).get("items")
+        if not isinstance(items, int) or isinstance(items, bool):
+            items = sum(line.qty for line in proposal.lines)
+        lines = (answer.would_fill or {}).get("lines")
+        if not isinstance(lines, int) or isinstance(lines, bool):
+            lines = len(proposal.lines)
+        label = self.slot_label if proposal.slot_id is not None else None
+        result = DryRunResult(
+            items=items,
+            lines=lines,
+            total=goods,
+            approved_total=proposal.total,
+            delivery=delivery,
+            drift_pct=answer.drift_pct,
+            difference=answer.difference,
+            reasons=tuple(reasons),
+            moved=tuple(dict(x) for x in answer.moved),
+            missing=tuple(dict(x) for x in answer.missing),
+            summary=would_fill_text(items, goods, label),
+        )
+        message = _reapproval_text(result, self._limit) if reasons else None
+        return replace(approval, result=result, message=message)
+
+    # -- cancelling ---------------------------------------------------------------------------
+
+    async def async_cancel_as(self, approver: str | None) -> None:
+        """Give the basket up (an approver, as for ``async_approve_as``): ``cancelled``.
+
+        Its approval ends, and the next build starts without the card's choices. A basket
+        being approved right now finishes that first (a dry run writes nothing), then is
+        cancelled. Refused when there is nothing to cancel.
+        """
+        if self.find_approver(approver) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=NOT_AN_APPROVER
+            )
+        async with self._lock:
+            if self._building:
+                raise Refusal(BUILD_RUNNING).error()
+            if self.proposal is None or self.closed or self.status is Status.IDLE:
+                raise Refusal(NOTHING_TO_CANCEL).error()
+            self._disarm_expiry()
+            self.status, self.error, self.closed = Status.CANCELLED, None, True
+            LOGGER.debug("Basket %s cancelled", self.proposal.short_fingerprint)
+            await self._save()
+            self._changed()
+            self._announce("approval")
+
+    # -- telling the notifications --------------------------------------------------------------
+
+    @callback
+    def _announce(self, kind: Literal["ready", "approval"]) -> None:
+        """Send a ``BasketEvent`` for the basket as it is now (see ``event_signal``)."""
+        message = self.approval.message if self.approval is not None else None
+        async_dispatcher_send(
+            self._hass,
+            event_signal(self._entry_id),
+            BasketEvent(
+                kind,
+                self.status,
+                self.proposal.fingerprint if self.proposal is not None else None,
+                self.approval if kind == "approval" else None,
+                (self.error or message) if kind == "approval" else None,
+            ),
+        )
+
+    async def _apply_on_hand_meanwhile(self) -> None:
+        """"We have it" during the approval is applied now it is over (it voids the dry run)."""
+        foods, self._on_hand_during_approval = self._on_hand_during_approval, set()
+        for food_id in sorted(foods):
+            await self.async_food_on_hand(food_id)
 
     # -- changing the basket (the card's actions) ---------------------------------------------
 
@@ -917,6 +1391,9 @@ class BasketRunner:
         """
         if self._building:
             self._on_hand_meanwhile.add(food_id)
+        if self.status in APPROVING:  # applied once the approval is over
+            self._on_hand_during_approval.add(food_id)
+            return
         proposal = self.proposal
         if (
             proposal is None
@@ -964,6 +1441,7 @@ class BasketRunner:
         proposal = self.proposal
         if proposal is None or not proposal.editable:
             return
+        was = (self.status, proposal.fingerprint)
         self.proposal = change(proposal)
         if self.status in (Status.REVIEW, Status.READY):
             self.status = review_status(self.proposal)
@@ -973,6 +1451,8 @@ class BasketRunner:
             self.status, self.error = review_status(self.proposal), None
         await self._save()
         self._changed()
+        if self.status is Status.READY and was != (Status.READY, self.proposal.fingerprint):
+            self._announce("ready")
 
     async def _remember(self, retailer: str, food_id: int, product: Product) -> int | None:
         """Remember the product for the food, confirmed; return its fixed number of packs.

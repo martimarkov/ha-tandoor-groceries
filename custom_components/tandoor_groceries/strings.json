@@ -404,6 +404,48 @@
     },
     "approval_running": {
       "message": "The basket is being approved right now, so it can't be changed or built again. Wait until the dry run is done, or cancel it."
+    },
+    "not_an_approver": {
+      "message": "Only a Home Assistant user on the approvers list can approve or cancel the basket, signed in as themselves. An automation or script can't. Choose the approvers in the options."
+    },
+    "no_approvers": {
+      "message": "Nobody can approve baskets yet. Choose the approvers in the Tandoor Groceries options."
+    },
+    "stale_fingerprint": {
+      "message": "The basket has changed since you looked at it, so nothing was approved. Look at the new basket and approve that."
+    },
+    "needs_a_look": {
+      "message": "{count} things in the basket need a look first, so it can't be approved yet."
+    },
+    "not_ready": {
+      "message": "The basket can't be approved while it is {status}. Build it again, or check it first."
+    },
+    "already_approved": {
+      "message": "This basket was approved already and its dry run is done."
+    },
+    "empty_basket": {
+      "message": "There is nothing in the basket to approve."
+    },
+    "slot_price_unknown": {
+      "message": "The delivery slot \"{slot}\" has no price, so the total can't be checked against the limit. Choose another slot and build the basket again."
+    },
+    "over_limit": {
+      "message": "The basket comes to {total} with delivery, {over_by} over your {limit} limit. Take something out, or raise the limit in the options."
+    },
+    "mode_refused": {
+      "message": "The gateway refused even a dry run (it is limited to {cap}). Nothing was done."
+    },
+    "gateway_over_limit": {
+      "message": "The gateway's own limit refused the basket: {total} against its limit of {limit}. Nothing was done."
+    },
+    "gateway_busy": {
+      "message": "The gateway is busy with {shop} right now. Nothing was approved; try again in a minute."
+    },
+    "approve_failed": {
+      "message": "The dry run failed: {error}"
+    },
+    "nothing_to_cancel": {
+      "message": "There is no basket to cancel."
     }
   },
   "issues": {
@@ -676,6 +718,30 @@
         "words": {
           "name": "Search words",
           "description": "For example: loose brown onions."
+        }
+      }
+    },
+    "approve_basket": {
+      "name": "Approve basket",
+      "description": "Approves the basket as the signed-in user, who must be on the approvers list. Asks the gateway for a dry run, which prices everything and writes nothing at the shop.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
+        },
+        "fingerprint": {
+          "name": "Fingerprint",
+          "description": "The basket's fingerprint, as the card shows it (at least its first 8 characters). A basket that has changed since is refused."
+        }
+      }
+    },
+    "cancel_basket": {
+      "name": "Cancel basket",
+      "description": "Gives the basket up, as an approver. The next basket starts without the choices made on the card.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tandoor user",
+          "description": "Which Tandoor Groceries entry to use. Leave it out when there is only one."
         }
       }
     }

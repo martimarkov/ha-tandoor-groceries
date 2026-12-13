@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import time
 from collections import defaultdict
@@ -426,7 +427,7 @@ class FakeGateway:
         if mode != "dry" and self.min_interval_s and self._last_write_prepare is not None:
             wait = self._last_write_prepare + self.min_interval_s - time.time()
             if wait > 0:
-                seconds = int(wait) + 1
+                seconds = math.ceil(wait)
                 return 423, {"error": "busy", "reason": "too_soon", "retry_after_s": seconds,
                              "message": f"Try again in {seconds} s."}
         if self.conflict is not None:

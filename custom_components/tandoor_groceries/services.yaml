@@ -286,3 +286,22 @@ set_search_words:
       example: loose brown onions
       selector:
         text:
+approve_basket:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries
+    fingerprint:
+      required: true
+      example: 3f9c1a7e
+      selector:
+        text:
+cancel_basket:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: tandoor_groceries

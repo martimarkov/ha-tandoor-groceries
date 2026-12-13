@@ -25,6 +25,21 @@
   name): ``cheapest``, ``least_left_over``, or ``default`` to follow the options again. It holds
   at every shop, from the next build.
 
+Approving (C3, needs a gateway; nothing is ever put in a trolley yet):
+
+- ``approve_basket`` (``fingerprint``, the basket's, in full or its first 8 or more
+  characters): approves the basket as the user who called it, who must be on the approvers list
+  in the options. An automation or script has no user and is refused. Refused too: a basket that
+  changed since (another fingerprint), that something needs a look at, that is over the spending
+  limit (goods plus the slot's delivery charge), whose slot has no price, or one already being
+  approved. Otherwise the gateway is asked for a dry run (``prepare`` in mode ``dry``), which
+  prices everything and writes nothing, and the status becomes ``dry_run_done``,
+  ``needs_reapproval``, ``blocked`` or ``failed`` (basket/runner.py ``async_approve_as``).
+  It answers the status, the approval's id, approver and times, and the dry run's summary
+  ("Would fill 23 items, £64.20, and book ...") when asked for a response.
+- ``cancel_basket``: gives the basket up, as an approver (``cancelled``); the next build starts
+  without the card's choices.
+
 The basket card's actions (C2, need a gateway) change the last basket now (basket/runner.py).
 Each names a food (``food_id``); a food the basket has no line for that the action can change
 is refused, as is a basket being built or none at all:
@@ -87,6 +102,8 @@ SERVICE_SET_LINE_QUANTITY = "set_line_quantity"
 SERVICE_RESOLVE_UNIT_MISMATCH = "resolve_unit_mismatch"
 SERVICE_DROP_LINE = "drop_line"
 SERVICE_SET_SEARCH_WORDS = "set_search_words"
+SERVICE_APPROVE_BASKET = "approve_basket"
+SERVICE_CANCEL_BASKET = "cancel_basket"
 
 ATTR_ITEM_ID = "item_id"
 ATTR_FOOD_ID = "food_id"
@@ -104,6 +121,7 @@ ATTR_PRODUCT_UID = "product_uid"
 ATTR_QUANTITY = "quantity"
 ATTR_DECISION = "decision"
 ATTR_WORDS = "words"
+ATTR_FINGERPRINT = "fingerprint"
 DEFAULT_CHOICE = "default"
 
 # Tandoor keeps at most 256 characters of a Pantry entry's note.
@@ -214,6 +232,17 @@ DROP_LINE_SCHEMA = probatio.Schema(_ONE_FOOD)
 SET_SEARCH_WORDS_SCHEMA = probatio.Schema(
     {**_ONE_FOOD, probatio.Optional(ATTR_WORDS, default=""): probatio.Any(None, cv.string)}
 )
+
+APPROVE_BASKET_SCHEMA = probatio.Schema(
+    {
+        **_ENTRY,
+        probatio.Required(ATTR_FINGERPRINT): probatio.All(
+            cv.string, probatio.Strip, probatio.Match(r"^[0-9a-fA-F]{8,64}$")
+        ),
+    }
+)
+
+CANCEL_BASKET_SCHEMA = probatio.Schema(_ENTRY)
 
 
 def _one_entry(hass: HomeAssistant, call: ServiceCall) -> TandoorConfigEntry:
@@ -372,6 +401,25 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async def set_search_words(call: ServiceCall) -> None:
         await basket(call).async_set_search_words(call.data[ATTR_FOOD_ID], call.data[ATTR_WORDS])
 
+    async def approve_basket(call: ServiceCall) -> ServiceResponse:
+        # Only a person, signed in as an approver: an automation or a script has no user.
+        approval = await basket(call).async_approve_as(
+            call.context.user_id, call.data[ATTR_FINGERPRINT]
+        )
+        result = approval.result
+        return {
+            "status": basket(call).status.value,
+            "approval_id": approval.approval_id,
+            "approver": approval.approver,
+            "approved_at": approval.approved_at.isoformat(),
+            "expires_at": approval.expires_at.isoformat(),
+            "summary": result.summary if result is not None else None,
+            "message": approval.message,
+        }
+
+    async def cancel_basket(call: ServiceCall) -> None:
+        await basket(call).async_cancel_as(call.context.user_id)
+
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_HAVE_IT, have_it, schema=HAVE_IT_SCHEMA)
     hass.services.async_register(
@@ -404,3 +452,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         (SERVICE_SET_SEARCH_WORDS, set_search_words, SET_SEARCH_WORDS_SCHEMA),
     ):
         hass.services.async_register(DOMAIN, name, handler, schema=schema)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_APPROVE_BASKET,
+        approve_basket,
+        schema=APPROVE_BASKET_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_CANCEL_BASKET, cancel_basket, schema=CANCEL_BASKET_SCHEMA
+    )
