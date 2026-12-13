@@ -12,11 +12,20 @@ It answers through Home Assistant's AiohttpClientMocker (the ``aioclient_mock`` 
   in catalogue order, at most ``limit`` (default 5);
 - lookup answers ``{product_uid, found: false}`` for an unknown id;
 - prepare, clear and book-slot answer 202 with a job that is already done; dry prepares write
-  nothing, trolley ones fill the trolley.
+  nothing, trolley ones fill the trolley;
+- a dry prepare prices every line again as the gateway's does (``dryResult`` in api.ts): the
+  total, ``drift_pct``, the ``moved`` lines (over 25%), ``missing`` lines (gone or out of stock)
+  and ``price_unknown``, with the reasons ``drift`` (over 10%), ``missing`` and
+  ``price_unknown``; so a test makes drift by changing a product's price, a missing line by
+  setting its stock to false, an unknown price by setting the price to None.
 
 Tests change its state (prices, stock, the trolley, each shop's login in ``logins``), give a
 query its own error (``query_errors``), or make the next call to a route fail once
-(``fail_next``). Every request is kept in ``requests`` as (method, path, query, body).
+(``fail_next``). Faults for prepare: ``conflict`` ("trolley_not_empty" or "order_amend") answers
+409; ``min_interval_s`` above 0 answers 423 ``too_soon`` to a prepare that can write (never to
+a dry one: the gateway doesn't space those) made within that many seconds of the last one;
+``job_over_limit`` makes the job itself fail with 422 once prices pass the limit; a price now
+above the limit does that too. Every request is kept in ``requests`` as (method, path, query, body).
 
 The catalogue is the gateway's fake shop: its original 8 products first and unchanged, then
 the 22 added for the basket engine (the plan's "The fake shop's new products").
@@ -27,6 +36,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import time
 from collections import defaultdict
 from http import HTTPStatus
 from typing import Any
@@ -179,6 +189,10 @@ class FakeGateway:
         self.trolley: dict[str, int] = {}
         self.orders: list[dict[str, Any]] = []
         self.jobs: dict[str, dict[str, Any]] = {}
+        self.conflict: str | None = None
+        self.min_interval_s: float = 0
+        self.job_over_limit = False
+        self._last_write_prepare: float | None = None
         self.mode_cap = "trolley"
         self.max_order_gbp = 150
         # Each shop's login in health: ok, expired, missing, error, or None (not checked yet).
@@ -409,8 +423,26 @@ class FakeGateway:
             return 422, {"error": "over_limit", "message": "Over the limit.", "total": approved,
                          "limit": min(limit, self.max_order_gbp), "approval_limit": limit,
                          "max_order_gbp": self.max_order_gbp}
-        total = round(sum(self.products[x["product_uid"]]["price"] * x["qty"] for x in lines
-                          if x["product_uid"] in self.products), 2)
+        if mode != "dry" and self.min_interval_s and self._last_write_prepare is not None:
+            wait = self._last_write_prepare + self.min_interval_s - time.time()
+            if wait > 0:
+                seconds = int(wait) + 1
+                return 423, {"error": "busy", "reason": "too_soon", "retry_after_s": seconds,
+                             "message": f"Try again in {seconds} s."}
+        if self.conflict is not None:
+            return 409, {"error": self.conflict, "message": "The trolley can't be used."}
+        if mode != "dry":
+            self._last_write_prepare = time.time()
+        priced = [self._priced(x) for x in lines]
+        total = round(sum(p["total"] for p in priced if p["usable"]), 2)
+        if self.job_over_limit or total > min(limit, self.max_order_gbp):
+            status, reply = self._job("prepare", body["provider"], approval["id"], mode, None)
+            self.fail_job(reply["job_id"], {
+                "status": 422, "code": "over_limit", "message": "Over the limit.", "total": total,
+                "limit": min(limit, self.max_order_gbp)})
+            return status, reply
+        if mode == "dry":
+            return self._dry_job(body, approval, lines, priced, approved, limit, total)
         result: dict[str, Any] = {
             "provider": body["provider"], "mode": mode, "approval_id": approval["id"],
             "fingerprint": approval["fingerprint"], "written": mode != "dry",
@@ -438,6 +470,66 @@ class FakeGateway:
                                 "total": total}
             result["over_limit"] = False
         return self._job("prepare", body["provider"], approval["id"], mode, result)
+
+    def _priced(self, line: dict[str, Any]) -> dict[str, Any]:
+        """A line at today's price: its status, and whether it would be bought."""
+        product = self.products.get(line["product_uid"])
+        if product is None:
+            status = "not_found"
+        elif product["in_stock"] is False:
+            status = "out_of_stock"
+        elif product["price"] is None:
+            status = "price_unknown"
+        else:
+            status = "ok"
+        price = product["price"] if product is not None else None
+        usable = status in ("ok", "price_unknown")
+        return {"src": line, "status": status, "price": price, "usable": usable,
+                "total": round((price or 0) * line["qty"], 2)}
+
+    def _dry_job(
+        self, body: dict[str, Any], approval: dict[str, Any], lines: list[dict[str, Any]],
+        priced: list[dict[str, Any]], approved: float, limit: float, total: float,
+    ) -> tuple[int, Any]:
+        """The dry run's answer as dryResult in api.ts gives it."""
+        going = [p for p in priced if p["usable"]]
+        missing = [{"product_uid": p["src"]["product_uid"], "qty": p["src"]["qty"],
+                    "reason": p["status"], "in_trolley": 0}
+                   for p in priced if not p["usable"]]
+        unknown = [p for p in going if p["price"] is None]
+        reasons: list[str] = []
+        if abs(total - approved) * 100 > 10 * approved:
+            reasons.append("drift")
+        if missing:
+            reasons.append("missing")
+        if unknown:
+            reasons.append("price_unknown")
+        moved = []
+        for p in priced:
+            was = p["src"].get("price")
+            if was and p["price"] is not None and abs(p["price"] - was) * 100 > 25 * was:
+                moved.append({"product_uid": p["src"]["product_uid"], "from": was,
+                              "to": p["price"], "pct": round((p["price"] - was) / was * 100, 1)})
+        items = sum(p["src"]["qty"] for p in going)
+        drift = round((total - approved) / approved * 100, 1) if approved else 0
+        result = {
+            "provider": body["provider"], "mode": "dry", "approval_id": approval["id"],
+            "fingerprint": approval["fingerprint"], "written": False,
+            "summary": f"Would fill with {items} items. Nothing was written.",
+            "would_fill": {"items": items, "lines": len(going), "total": total},
+            "approved_total": approved, "limit": limit, "repriced_total": total,
+            "trolley_total": None, "difference": round(total - approved, 2), "drift_pct": drift,
+            "needs_reapproval": bool(reasons), "reasons": reasons,
+            "lines": [
+                {"product_uid": p["src"]["product_uid"], "name": None, "qty": p["src"]["qty"],
+                 "approved_price": p["src"].get("price"), "current_price": p["price"],
+                 "line_total": None if p["price"] is None else p["total"], "in_trolley": 0,
+                 "status": p["status"], "move_pct": None}
+                for p in priced
+            ],
+            "missing": missing, "moved": moved, "extra": [],
+        }
+        return self._job("prepare", body["provider"], approval["id"], "dry", result)
 
     def place_order(self, body: dict[str, Any]) -> tuple[int, Any]:
         _only_keys(body, {"approval_id"})
