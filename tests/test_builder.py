@@ -21,6 +21,7 @@ from custom_components.tandoor_groceries.basket.builder import (
     Sourcing,
     async_build_proposal,
     async_source,
+    classify,
 )
 from custom_components.tandoor_groceries.basket.delivery import DeliveryRule
 from custom_components.tandoor_groceries.basket.matching import Flag, PackChoice
@@ -174,6 +175,177 @@ async def test_a_line_typed_without_an_amount_is_1_pack(
 
     assert products(proposal) == [("fake-milk-4pt", 1)]
     assert proposal.lines[0].flags == {Flag.NEW}
+
+
+# -- skipped foods (PLAN.md 4.22) -----------------------------------------------------------------
+
+WATER = Food(id=201, name="Water")
+WATER_FOR_THE_RICE = Food(id=202, name="Water for the Rice")
+POTATO_WATER = Food(id=203, name="Reserved Potato Water")
+COCONUT_WATER = Food(id=204, name="Coconut Water")
+WATER_CHESTNUTS = Food(id=205, name="Water Chestnuts")
+DEFAULT_SKIP = ("water", "water for *", "reserved *water")
+
+
+async def test_skipped_foods_are_left_out_and_never_searched_or_priced(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    water = [line(food, 500, "ml") for food in (WATER, WATER_FOR_THE_RICE, POTATO_WATER)]
+
+    proposal = await build(gw, [line(MILK, 1), *water], skip_foods=DEFAULT_SKIP)
+
+    assert products(proposal) == [("fake-milk-4pt", 1)]
+    assert [(x.line, x.reason) for x in proposal.left_out] == [(w, "skipped") for w in water]
+    assert gateway.calls("/v1/search-batch") == [
+        {"provider": "fake", "queries": ["milk"], "limit": 5}
+    ]
+    assert proposal.total == Decimal("1.65")  # nothing was priced for the water
+    assert set(proposal.sourcing) == {MILK.id}  # and no sourcing was made for it
+    assert proposal.skip == DEFAULT_SKIP
+
+
+async def test_skipped_foods_do_not_hold_the_basket_in_review(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    memory = Memory({("fake", ONION.id): remembered("fake-onions-3", confirmed=True)})
+
+    proposal = await build(
+        gw, [line(ONION, 3), line(WATER_FOR_THE_RICE, 500, "ml")], memory, skip_foods=DEFAULT_SKIP
+    )
+
+    assert [x.reason for x in proposal.left_out] == ["skipped"]
+    assert (proposal.to_check, proposal.needs_review) == (0, False)
+    # Skipping nothing, the water is searched and, finding nothing, holds the basket.
+    unskipped = await build(gw, [line(ONION, 3), line(WATER_FOR_THE_RICE, 500, "ml")], memory)
+    assert unskipped.left_out == ()
+    assert [x.line.food for x in unskipped.unmatched] == [WATER_FOR_THE_RICE]
+    assert unskipped.needs_review
+
+
+async def test_only_foods_that_match_a_whole_pattern_are_skipped(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(
+        gw,
+        [line(COCONUT_WATER, 1, "l"), line(WATER_CHESTNUTS, 200, "g"), line(WATER, 1, "l")],
+        skip_foods=DEFAULT_SKIP,
+    )
+
+    assert [x.line.food for x in proposal.left_out] == [WATER]
+    # Coconut Water and Water Chestnuts were searched for, as any food is.
+    assert gateway.calls("/v1/search-batch") == [
+        {"provider": "fake", "queries": ["Coconut Water", "Water Chestnuts"], "limit": 5}
+    ]
+    assert {x.line.food for x in proposal.unmatched} == {COCONUT_WATER, WATER_CHESTNUTS}
+
+
+async def test_with_no_skip_list_nothing_is_skipped(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(gw, [line(WATER, 1, "l")])
+
+    assert proposal.left_out == ()
+    assert proposal.skip == ()
+    assert gateway.calls("/v1/search-batch") == [{"provider": "fake", "queries": ["Water"], "limit": 5}]
+
+
+async def test_a_skipped_food_is_left_out_by_its_plural_name_too() -> None:
+    cubes = Food(id=210, name="Ice cube", plural_name="Ice cubes")
+    ice = line(cubes, 6)
+
+    left_out, wanted = classify([ice], Decisions(), ["ice cubes"])
+
+    assert [(x.line, x.reason) for x in left_out] == [(ice, "skipped")]
+    assert wanted == []
+
+
+async def test_ticked_and_on_hand_come_before_skipped_and_the_rest_after_it() -> None:
+    ticked = line(WATER, 1, "l", checked=True)
+    on_hand = line(WATER_FOR_THE_RICE, 1, "l")
+    covered = line(POTATO_WATER, 1, "l", have=2)
+    plain = line(Food(id=211, name="Water for pasta"), 1, "l")
+    units = line(Food(id=212, name="Water for soup"), 1, "l", check_units=True)
+    decisions = Decisions(on_hand=frozenset({WATER_FOR_THE_RICE.id}))
+
+    left_out, wanted = classify([ticked, on_hand, covered, plain, units], decisions, DEFAULT_SKIP)
+
+    assert [x.reason for x in left_out] == ["ticked", "on_hand", "skipped", "skipped", "skipped"]
+    assert wanted == []
+
+
+async def test_a_skipped_food_stays_skipped_when_the_basket_is_changed(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    shopping = [line(ONION, 3), line(WATER_FOR_THE_RICE, 500, "ml")]
+    proposal = await build(gw, shopping, skip_foods=DEFAULT_SKIP)
+
+    # Put together again with a decision, without the gateway and with no skip list passed in:
+    # the basket keeps the patterns it was built with.
+    gateway.requests.clear()
+    changed = proposal.changed(decisions=Decisions(this_week=frozenset({ONION.id})))
+
+    assert [(x.line.food, x.reason) for x in changed.left_out] == [
+        (ONION, "this_week"), (WATER_FOR_THE_RICE, "skipped"),
+    ]
+    assert gateway.requests == []
+    assert changed.skip == DEFAULT_SKIP
+
+
+async def test_the_skip_list_and_plural_names_are_saved_with_the_basket(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    cubes = Food(id=210, name="Ice cube", plural_name="Ice cubes")
+    proposal = await build(
+        gw, [line(ONION, 3), line(cubes, 6), line(WATER, 1, "l")], skip_foods=["ice cubes", "water"]
+    )
+    assert [x.reason for x in proposal.left_out] == ["skipped", "skipped"]
+
+    saved = json.loads(json.dumps(proposal.as_dict()))
+    loaded = Proposal.from_dict(saved)
+
+    assert saved["skip_foods"] == ["ice cubes", "water"]
+    assert loaded.skip == ("ice cubes", "water")
+    assert [(x.line.food, x.reason) for x in loaded.left_out] == [
+        (cubes, "skipped"), (WATER, "skipped")
+    ]
+    # It reads back as built, and changing it later skips the same foods: no sourcing is missing.
+    assert loaded.as_dict() == saved
+    assert [x.reason for x in loaded.changed().left_out] == ["skipped", "skipped"]
+    assert loaded.changed().fingerprint == proposal.fingerprint
+
+
+async def test_a_basket_saved_before_the_skip_list_skips_nothing(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    saved = (await build(gw, [line(ONION, 3)])).as_dict()
+    del saved["skip_foods"]
+    for item in saved["shopping"]:
+        del item["plural_name"]
+
+    old = Proposal.from_dict(saved)
+
+    assert old.skip == ()
+    assert old.shopping is not None and old.shopping[0].food.plural_name is None
+    assert old.changed().fingerprint == old.fingerprint
+
+
+async def test_the_skipped_foods_with_the_pattern_each_matched(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    proposal = await build(
+        gw,
+        [
+            line(WATER_FOR_THE_RICE, 500, "ml"),
+            line(WATER_FOR_THE_RICE, 2, "tbsp"),
+            line(POTATO_WATER, 500, "ml"),
+            line(ONION, 1),
+        ],
+        skip_foods=DEFAULT_SKIP,
+    )
+
+    assert proposal.skipped_foods() == (
+        (WATER_FOR_THE_RICE, "water for *"), (POTATO_WATER, "reserved *water"),
+    )
 
 
 # -- memory first ---------------------------------------------------------------------------------

@@ -429,6 +429,75 @@ async def test_just_this_week(
     assert {left_out(hass)[TOMATOES], left_out(hass)[CHILLI]} == {"this_week"}
 
 
+WATER_FOR_THE_RICE, POTATO_WATER, COCONUT_WATER = 9001, 9002, 9003
+
+
+@pytest.fixture
+def water(tandoor: FakeTandoor) -> None:
+    """Recipe water and a coconut water on the list, as a real week has them."""
+    tandoor.shopping.extend(
+        [
+            tandoor.shopping_entry(9101, WATER_FOR_THE_RICE, "Water for the Rice", 1),
+            tandoor.shopping_entry(9102, POTATO_WATER, "Reserved Potato Water", 1),
+            tandoor.shopping_entry(9103, COCONUT_WATER, "Coconut Water", 1),
+        ]
+    )
+
+
+@pytest.mark.usefixtures("data", "water")
+async def test_recipe_water_is_skipped_in_a_build_and_never_searched(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    gateway.requests.clear()
+
+    await press(hass)
+
+    # The default skip list: the two kinds of recipe water, not the coconut water.
+    assert left_out(hass)[WATER_FOR_THE_RICE] == "skipped"
+    assert left_out(hass)[POTATO_WATER] == "skipped"
+    assert COCONUT_WATER not in left_out(hass)
+    assert COCONUT_WATER in unmatched(hass)
+    searched = [q for call in gateway.calls("/v1/search-batch") for q in call["queries"]]
+    assert "Coconut Water" in searched
+    assert not [q for q in searched if "Rice" in q or "Potato" in q]
+    # Skipped foods don't count against the basket: only the coconut water is one more to check.
+    assert to_check(hass) == ("review", 8)
+
+
+@pytest.mark.usefixtures("data", "water")
+async def test_a_skipped_food_stays_skipped_after_a_change_and_a_restart(
+    hass: HomeAssistant, tandoor: FakeTandoor
+) -> None:
+    await press(hass)
+
+    await act(hass, "drop_line", food_id=TOMATOES)
+    await reload(hass)
+
+    assert left_out(hass)[WATER_FOR_THE_RICE] == "skipped"
+    assert basket(hass).proposal.skip == ("water", "water for *", "reserved *water")
+    await act(hass, "drop_line", food_id=MINCE)  # changing the saved basket needs no sourcing
+    assert left_out(hass)[POTATO_WATER] == "skipped"
+    assert left_out(hass)[MINCE] == "this_week"
+
+
+@pytest.mark.usefixtures("data", "water")
+async def test_a_changed_skip_list_applies_from_the_next_build(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    await press(hass)
+    entry = the_entry(hass)
+
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "skip_foods": []})
+    await reload(hass)  # the options are read when the entry is set up
+
+    # The basket in hand was built with the old list and keeps it; a new build skips nothing.
+    assert left_out(hass)[WATER_FOR_THE_RICE] == "skipped"
+    await press(hass)
+    assert WATER_FOR_THE_RICE not in left_out(hass)
+    assert WATER_FOR_THE_RICE in unmatched(hass)
+    assert basket(hass).proposal.skip == ()
+
+
 @pytest.mark.usefixtures("data")
 async def test_search_words(hass: HomeAssistant, gateway: FakeGateway) -> None:
     await press(hass)

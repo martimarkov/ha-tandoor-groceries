@@ -15,8 +15,9 @@
   ``cancelled`` and ``expired``;
 
 A build reads Tandoor's shopping list and Pantry again, then takes the lines the to-do list shows
-(shopping/items.py ``current_items``), the product memory, the shop, the slot and the options'
-pack choice (a food's own choice wins), and asks the gateway for prices (builder.py). Nothing
+(shopping/items.py ``current_items``), the product memory, the shop, the slot, the options'
+pack choice (a food's own choice wins) and skip list (foods that are never shopping are left out
+as ``skipped``, not searched), and asks the gateway for prices (builder.py). Nothing
 is ever prepared, filled or booked here: that is C3. One build runs at a time; a second is
 refused with an error.
 
@@ -71,7 +72,13 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from ..const import DEFAULT_APPROVAL_EXPIRY, DEFAULT_LIMIT, DOMAIN, LOGGER
+from ..const import (
+    DEFAULT_APPROVAL_EXPIRY,
+    DEFAULT_LIMIT,
+    DEFAULT_SKIP_FOODS,
+    DOMAIN,
+    LOGGER,
+)
 from ..gateway.api import (
     GatewayAuthError,
     GatewayBusy,
@@ -516,6 +523,7 @@ class BasketRunner:
         pack_choice: PackChoice,
         limit: Decimal = Decimal(DEFAULT_LIMIT),
         delivery_rule: DeliveryRule = DeliveryRule(),
+        skip_foods: tuple[str, ...] = DEFAULT_SKIP_FOODS,
         approvers: tuple[Approver, ...] = (),
         approval_expiry: timedelta = timedelta(minutes=DEFAULT_APPROVAL_EXPIRY),
         lines: Callable[[], Iterable[ShoppingLine]],
@@ -541,6 +549,7 @@ class BasketRunner:
         self._pack_choice = pack_choice
         self._limit = limit
         self._delivery_rule = delivery_rule
+        self._skip_foods = skip_foods
         self._approvers = approvers
         self._approval_expiry = approval_expiry
         self._expiry: CALLBACK_TYPE | None = None
@@ -606,6 +615,11 @@ class BasketRunner:
     def delivery_rule(self) -> DeliveryRule:
         """The low-basket threshold and charge, from the options (``delivery_charge``)."""
         return self._delivery_rule
+
+    @property
+    def skip_foods(self) -> tuple[str, ...]:
+        """The patterns of the foods a new build leaves out as skipped, from the options."""
+        return self._skip_foods
 
     @property
     def approvers(self) -> tuple[Approver, ...]:
@@ -845,6 +859,7 @@ class BasketRunner:
                 delivery_rule=self._delivery_rule,
                 pack_choice=self._pack_choice,
                 decisions=self._carry_over(),
+                skip_foods=self._skip_foods,
             )
         except ServiceValidationError:
             self.status, self.error = before

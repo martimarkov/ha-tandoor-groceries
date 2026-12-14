@@ -268,6 +268,7 @@ def _basket(
         pack_choice=options.pack_choice,
         limit=options.limit,
         delivery_rule=options.delivery_rule,
+        skip_foods=options.skip_foods,
         approvers=options.approvers,
         approval_expiry=timedelta(minutes=options.approval_expiry),
         lines=lambda: [line for item in shown_items(entry) for line in item.lines],

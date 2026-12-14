@@ -503,6 +503,7 @@ ALL_OPTIONS = {
     "low_basket_charge",
     "approvers",
     "approval_expiry",
+    "skip_foods",
 }
 # Without a gateway the basket's options aren't shown, but they are written (as saved, or the
 # defaults), as saving replaces every option.
@@ -515,6 +516,7 @@ BASKET_DEFAULTS = {
     "low_basket_charge": 7.5,
     "approvers": [],
     "approval_expiry": 30,
+    "skip_foods": ["water", "water for *", "reserved *water"],
 }
 
 

@@ -45,6 +45,9 @@ them, in the order chosen (the ``approver`` step, titled with their name): a dro
 phones to choose from (approvers.py ``phone_choices``: the phones of the person linked to that
 user, else every phone with the Home Assistant app), which may be left empty for an approver who
 has no phone. Saving with nobody chosen clears the approvers.
+The foods to skip (``skip_foods``, PLAN.md 4.22) are one text field, one pattern per line, with
+``*`` for anything; the lines are checked and cleaned (options.py ``parse_skip_foods``), and an
+empty field switches skipping off.
 The basket's other options are the mode, shop and pack choice. The shops are the ones the
 gateway's health answer lists as switched on that have had a login there, and the fake shop
 (gateway/models.py ``listed_retailers``); the saved shop stays offered while it is switched on.
@@ -100,6 +103,7 @@ from .const import (
     CONF_NOTIFY,
     CONF_PACK_CHOICE,
     CONF_RETAILER,
+    CONF_SKIP_FOODS,
     CONF_USER,
     CONF_USER_ID,
     CONF_USERNAME,
@@ -125,7 +129,13 @@ from .const import (
 )
 from .gateway.api import GatewayAuthError, GatewayClient, GatewayError
 from .gateway.models import Health, listed_retailers
-from .options import GroceriesOptions, PantryOptions, notify_name
+from .options import (
+    GroceriesOptions,
+    PantryOptions,
+    SkipFoodsError,
+    notify_name,
+    parse_skip_foods,
+)
 from .tandoor.api import (
     TandoorAuthError,
     TandoorClient,
@@ -515,15 +525,21 @@ async def _retailer_choices(hass: HomeAssistant, entry: ConfigEntry, saved: str)
 
 
 def _groceries_schema(
-    current: GroceriesOptions, retailers: Mapping[str, str], users: Mapping[str, str]
+    current: GroceriesOptions,
+    retailers: Mapping[str, str],
+    users: Mapping[str, str],
+    skip_text: str | None = None,
 ) -> dict:
     """The basket options' fields, for an entry with a gateway.
 
     A saved shop the gateway has since switched off isn't offered; the first one listed is. A
-    saved approver who is no longer a user (or is inactive) isn't suggested.
+    saved approver who is no longer a user (or is inactive) isn't suggested. The skip list is
+    suggested as one pattern a line, or as ``skip_text`` when that is given (what was typed, when
+    the form is shown again with an error).
     """
     approvers = [a.user_id for a in current.approvers if a.user_id in users]
     retailer = current.retailer if current.retailer in retailers else next(iter(retailers))
+    skip = "\n".join(current.skip_foods) if skip_text is None else skip_text
     return {
         probatio.Required(CONF_MODE, default=current.mode): SelectSelector(
             SelectSelectorConfig(
@@ -545,6 +561,9 @@ def _groceries_schema(
                 mode=SelectSelectorMode.LIST,
             )
         ),
+        probatio.Optional(
+            CONF_SKIP_FOODS, description={"suggested_value": skip}
+        ): TextSelector(TextSelectorConfig(multiline=True)),
         probatio.Required(CONF_LIMIT, default=float(current.limit)): NumberSelector(
             NumberSelectorConfig(
                 min=MIN_LIMIT,
@@ -631,11 +650,20 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
         has_gateway = bool(entry.data.get(CONF_GATEWAY_TOKEN))
 
         errors: dict[str, str] = {}
+        skip_text: str | None = None
         if user_input is not None:
             count_unit = " ".join(str(user_input.get(CONF_COUNT_UNIT) or "").split())
+            skip_foods = list(groceries.skip_foods)  # as saved, when the form has no such field
             if not count_unit:
                 errors[CONF_COUNT_UNIT] = "count_unit_empty"
-            else:
+            if has_gateway:
+                # An empty field is an empty list (skipping off), not "left as it was".
+                skip_text = str(user_input.get(CONF_SKIP_FOODS) or "")
+                try:
+                    skip_foods = parse_skip_foods(skip_text)
+                except SkipFoodsError as err:
+                    errors[CONF_SKIP_FOODS] = err.key
+            if not errors:
                 default = user_input.get(CONF_DEFAULT_LOCATION)
                 chosen: list[str] = []
                 if has_gateway:
@@ -643,7 +671,11 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                     chosen = chosen[:MAX_APPROVERS]
                     # The approvers are chosen here and given their phones on the next form.
                     groceries = GroceriesOptions.from_options(
-                        {**user_input, CONF_APPROVERS: [{CONF_USER: uid} for uid in chosen]}
+                        {
+                            **user_input,
+                            CONF_APPROVERS: [{CONF_USER: uid} for uid in chosen],
+                            CONF_SKIP_FOODS: skip_foods,
+                        }
                     )
                 saved = {
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
@@ -674,6 +706,7 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                 groceries,
                 await _retailer_choices(self.hass, entry, groceries.retailer),
                 await self._users(),
+                skip_text if errors else None,
             )
             if has_gateway
             else {}

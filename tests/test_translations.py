@@ -81,6 +81,19 @@ def test_the_approver_form_has_the_text_the_flow_needs() -> None:
     assert 'description_placeholders={"name":' in source
 
 
+def test_the_skip_list_option_and_its_errors_have_text() -> None:
+    """The form field, its explanation, and each error ``parse_skip_foods`` can raise."""
+    from custom_components.tandoor_groceries.options import SKIP_ERRORS
+
+    options = load("strings.json")["options"]
+
+    assert {"skip_foods"} <= set(options["step"]["init"]["data"])
+    assert {"skip_foods"} <= set(options["step"]["init"]["data_description"])
+    assert set(SKIP_ERRORS) <= set(options["error"])
+    source = (COMPONENT / "config_flow.py").read_text()
+    assert "errors[CONF_SKIP_FOODS] = err.key" in source  # the flow shows what the parser says
+
+
 def _keys(module: object) -> set[str]:
     """A module's string constants that look like translation keys ("changed_in_tandoor")."""
     return {

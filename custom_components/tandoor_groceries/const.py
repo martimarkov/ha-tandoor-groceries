@@ -69,6 +69,13 @@ DEFAULT_LOW_BASKET_CHARGE: Final = 7.5
 MIN_LOW_BASKET_CHARGE: Final = 0
 MAX_LOW_BASKET_CHARGE: Final = 50
 LOW_BASKET_RETAILERS: Final = frozenset({"sainsburys"})
+# The foods that are never shopping (PLAN.md 4.22): patterns matched against a food's name, one
+# per line in the options form (fnmatch style: * stands for anything, case ignored). A food
+# that matches is left out of the basket as "skipped": it is never searched or priced.
+CONF_SKIP_FOODS: Final = "skip_foods"
+DEFAULT_SKIP_FOODS: Final = ("water", "water for *", "reserved *water")
+MAX_SKIP_FOODS: Final = 100
+MAX_SKIP_LENGTH: Final = 100
 # The modes HA may ask for, lowest first. The gateway's GATEWAY_MAX_MODE caps them, and may
 # also be "pay", which comes later (C6).
 MODES: Final = ("dry", "trolley", "live")

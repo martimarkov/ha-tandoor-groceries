@@ -6,7 +6,11 @@ everything else.
 
 - **Left out, and listed:** ticked lines; covered lines ("have enough": the Pantry holds all
   of it); "check units" lines, unless their food is in ``buy_anyway`` (then the whole need is
-  bought, the Pantry ignored). Decisions made on the card leave out more (below).
+  bought, the Pantry ignored); and **skipped** lines, whose food matches one of the options'
+  ``skip_foods`` (skip.py: recipe water and the like). A skipped food is never searched or
+  priced, doesn't hold the basket in review, and leaves Tandoor alone. The patterns a basket was
+  built with are kept with it (``Proposal.skip``), so changing it later puts it together the
+  same way. Decisions made on the card leave out more (below).
 - **Remembered foods** are re-priced by product id. A product that is gone, out of stock or
   without a price is searched for instead, flagged "usual product unavailable". A fixed
   quantity rule wins over the pack count.
@@ -93,6 +97,7 @@ from .matching import (
     rank,
 )
 from .memory import Remembered
+from .skip import is_skipped, skip_pattern
 
 SEARCH_CANDIDATES = 5
 
@@ -117,7 +122,7 @@ NO_NAME = "There is no name to search for"
 
 type Source = Literal["memory", "search"]
 type LeftOutReason = Literal[
-    "ticked", "on_hand", "covered", "this_week", "check_units", "have_enough"
+    "ticked", "on_hand", "covered", "this_week", "check_units", "have_enough", "skipped"
 ]
 LEFT_OUT_REASONS: tuple[LeftOutReason, ...] = (
     "ticked",
@@ -126,6 +131,7 @@ LEFT_OUT_REASONS: tuple[LeftOutReason, ...] = (
     "this_week",
     "check_units",
     "have_enough",
+    "skipped",
 )
 type UnmatchedReason = Literal["search_failed", "nothing_found", "none_available"]
 UNMATCHED_REASONS: tuple[UnmatchedReason, ...] = (
@@ -143,7 +149,8 @@ class LeftOut:
 
     ``ticked`` in Tandoor; ``on_hand`` ("We have it"); ``covered`` (the Pantry holds all of it);
     ``this_week`` ("Just this week"); ``check_units`` (in units the Pantry doesn't match, not
-    decided yet); ``have_enough`` (decided so).
+    decided yet); ``have_enough`` (decided so); ``skipped`` (the food matches the options'
+    ``skip_foods``: never shopping).
     """
 
     line: ShoppingLine
@@ -409,6 +416,8 @@ class Proposal:
     or more for a small basket at Sainsbury's; None for no slot, or one without a price."""
     delivery_rule: DeliveryRule | None = None
     """The low-basket numbers ``delivery`` was worked out with (the options; not saved)."""
+    skip: tuple[str, ...] = ()
+    """The patterns of the foods left out as ``skipped`` (the options when it was built; saved)."""
 
     @property
     def spend(self) -> Decimal:
@@ -502,7 +511,16 @@ class Proposal:
             self.decisions if decisions is None else decisions,
             slot_price=self.slot_price,
             delivery_rule=self.delivery_rule,
+            skip=self.skip,
         )
+
+    def skipped_foods(self) -> tuple[tuple[Food, str], ...]:
+        """The foods left out as ``skipped``, each once, with the pattern it matched."""
+        found: dict[int, tuple[Food, str]] = {}
+        for item in self.left_out:
+            if item.reason == "skipped" and (pattern := skip_pattern(item.line.food, self.skip)):
+                found.setdefault(item.line.food.id, (item.line.food, pattern))
+        return tuple(found.values())
 
     def with_delivery_rule(self, rule: DeliveryRule | None) -> Proposal:
         """The basket under these low-basket numbers (the options, which may have changed since
@@ -563,6 +581,7 @@ class Proposal:
             else None,
             "sourcing": [sourcing.as_dict() for sourcing in self.sourcing.values()],
             "decisions": self.decisions.as_dict(),
+            "skip_foods": list(self.skip),
         }
 
     @classmethod
@@ -619,6 +638,8 @@ class Proposal:
             slot_price=slot_price,
             # Saved before the rule existed: the listed price was what counted.
             delivery=_money(data["delivery"]) if "delivery" in data else slot_price,
+            # Saved before the skip list existed: nothing was skipped.
+            skip=tuple(str(pattern) for pattern in data.get("skip_foods") or ()),
         )
 
 
@@ -626,6 +647,7 @@ def _shopping_line_dict(line: ShoppingLine) -> dict[str, Any]:
     return {
         "food_id": line.food.id,
         "food": line.food.name,
+        "plural_name": line.food.plural_name,
         "unit": line.unit,
         "is_count_unit": line.is_count_unit,
         "checked": line.checked,
@@ -638,8 +660,13 @@ def _shopping_line_dict(line: ShoppingLine) -> dict[str, Any]:
 
 def _shopping_line(data: dict[str, Any]) -> ShoppingLine:
     """A saved shopping line: its food and amounts, without the Tandoor entries behind it."""
+    plural = data.get("plural_name")
     return ShoppingLine(
-        food=Food(id=int(data["food_id"]), name=str(data["food"])),
+        food=Food(
+            id=int(data["food_id"]),
+            name=str(data["food"]),
+            plural_name=plural if isinstance(plural, str) else None,
+        ),
         unit=str(data["unit"]),
         is_count_unit=bool(data["is_count_unit"]),
         checked=bool(data["checked"]),
@@ -797,20 +824,24 @@ async def async_build_proposal(
     delivery_rule: DeliveryRule | None = None,
     pack_choice: PackChoice = PackChoice.CHEAPEST,
     decisions: Decisions | None = None,
+    skip_foods: Iterable[str] = (),
 ) -> Proposal:
     """Build the basket for ``retailer`` from the shopping lines (see the module notes).
 
     ``decisions`` are the card's choices carried over from the basket before (runner.py); a
     "buy anyway" food in ``buy_anyway`` is added to them. ``delivery_rule`` is the low-basket
     numbers from the options; without it the slot's listed price is the delivery charge.
+    ``skip_foods`` are the options' patterns for foods that are never shopping; none skips
+    nothing.
     """
+    skip = tuple(skip_foods)
     shopping = tuple(lines)
     decisions = decisions if decisions is not None else Decisions()
     if buy_anyway:
         decisions = replace(
             decisions, units={**decisions.units, **{food: "buy_anyway" for food in buy_anyway}}
         )
-    _, wanted = classify(shopping, decisions)
+    _, wanted = classify(shopping, decisions, skip)
     sourcing = await async_source(
         client, memory, retailer, (line.food for line in wanted), pack_choice=pack_choice
     )
@@ -822,17 +853,19 @@ async def async_build_proposal(
         decisions,
         slot_price=slot_price,
         delivery_rule=delivery_rule,
+        skip=skip,
     )
 
 
 def classify(
-    shopping: Iterable[ShoppingLine], decisions: Decisions
+    shopping: Iterable[ShoppingLine], decisions: Decisions, skip: Iterable[str] = ()
 ) -> tuple[list[LeftOut], list[ShoppingLine]]:
     """The lines left out, each with why, and the lines to buy."""
     left_out: list[LeftOut] = []
     wanted: list[ShoppingLine] = []
+    patterns = tuple(skip)
     for line in shopping:
-        reason = _left_out_reason(line, decisions)
+        reason = _left_out_reason(line, decisions, patterns)
         if reason is None:
             wanted.append(line)
         else:
@@ -840,12 +873,16 @@ def classify(
     return left_out, wanted
 
 
-def _left_out_reason(line: ShoppingLine, decisions: Decisions) -> LeftOutReason | None:
+def _left_out_reason(
+    line: ShoppingLine, decisions: Decisions, skip: tuple[str, ...]
+) -> LeftOutReason | None:
     food_id = line.food.id
     if line.checked:
         return "ticked"
     if food_id in decisions.on_hand:
         return "on_hand"
+    if is_skipped(line.food, skip):
+        return "skipped"
     if is_covered(line):
         return "covered"
     if food_id in decisions.this_week:
@@ -928,14 +965,17 @@ def assemble(
     *,
     slot_price: Decimal | None = None,
     delivery_rule: DeliveryRule | None = None,
+    skip: Iterable[str] = (),
 ) -> Proposal:
     """Put the basket together from its shopping lines, its foods' sourcing and the decisions.
 
-    Pure: the gateway isn't asked. Every food to buy must have its sourcing. Products used as
-    is come first, then those chosen by search, each in the order of the shopping lines.
+    Pure: the gateway isn't asked. Every food to buy must have its sourcing; a food that
+    matches a ``skip`` pattern is left out and needs none. Products used as is come first, then
+    those chosen by search, each in the order of the shopping lines.
     """
     shopping = tuple(shopping)
-    left_out, wanted = classify(shopping, decisions)
+    skip = tuple(skip)
+    left_out, wanted = classify(shopping, decisions, skip)
     used: list[_Part] = []
     searched: list[_Part] = []
     no_name: list[Unmatched] = []
@@ -989,6 +1029,7 @@ def assemble(
         slot_price=slot_price,
         delivery=delivery,
         delivery_rule=delivery_rule,
+        skip=skip,
     )
 
 

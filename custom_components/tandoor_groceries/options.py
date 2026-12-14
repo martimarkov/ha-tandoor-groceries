@@ -31,6 +31,13 @@ And the approval's (PLAN.md 5.6):
   ``notify.``) or None; nobody by default, so nobody can approve until the options name them;
 - ``approval_expiry``: how many minutes an approval stays valid after the Approve tap; 30.
 
+And one for what is never shopping (PLAN.md 4.22):
+
+- ``skip_foods``: patterns, matched against a food's name and plural (basket/skip.py), for foods
+  that are left out of the basket as "skipped" without being searched or priced. ``water``,
+  ``water for *`` and ``reserved *water`` by default; an empty list switches skipping off. The
+  options form takes one pattern per line (``parse_skip_foods``); the options hold a list.
+
 A value that isn't one of these (an older or hand-edited entry) reads as the default.
 """
 
@@ -56,12 +63,14 @@ from .const import (
     CONF_NOTIFY,
     CONF_PACK_CHOICE,
     CONF_RETAILER,
+    CONF_SKIP_FOODS,
     CONF_USER,
     COUNT_UNIT,
     DEFAULT_APPROVAL_EXPIRY,
     DEFAULT_LIMIT,
     DEFAULT_LOW_BASKET_CHARGE,
     DEFAULT_LOW_BASKET_THRESHOLD,
+    DEFAULT_SKIP_FOODS,
     FAKE_RETAILER,
     GATEWAY_MODES,
     MAX_APPROVAL_EXPIRY,
@@ -69,6 +78,8 @@ from .const import (
     MAX_LIMIT,
     MAX_LOW_BASKET_CHARGE,
     MAX_LOW_BASKET_THRESHOLD,
+    MAX_SKIP_FOODS,
+    MAX_SKIP_LENGTH,
     MIN_APPROVAL_EXPIRY,
     MIN_LIMIT,
     MIN_LOW_BASKET_CHARGE,
@@ -180,6 +191,59 @@ def _expiry(value: Any) -> int:
     )
 
 
+SKIP_TOO_MANY = "skip_foods_too_many"
+SKIP_TOO_LONG = "skip_foods_too_long"
+SKIP_NO_TEXT = "skip_foods_no_text"
+SKIP_ERRORS = (SKIP_TOO_MANY, SKIP_TOO_LONG, SKIP_NO_TEXT)
+"""The keys of the options form's errors for the skip list (strings.json "options" "error")."""
+
+
+class SkipFoodsError(ValueError):
+    """The skip list typed in the options doesn't fit; ``key`` is the form's error."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def parse_skip_foods(text: Any) -> list[str]:
+    """The patterns typed in the options form, one per line.
+
+    Each is trimmed, with runs of spaces made one; blank lines are ignored, and a pattern
+    written twice (in any case) is kept once. An empty text is an empty list: skipping is off.
+    Raises ``SkipFoodsError`` for more than ``MAX_SKIP_FOODS`` patterns, one longer than
+    ``MAX_SKIP_LENGTH`` characters, or one with no letter or digit in it (``*`` alone would skip
+    every food).
+    """
+    found: dict[str, str] = {}
+    for raw in str(text or "").splitlines():
+        pattern = " ".join(raw.split())
+        if not pattern:
+            continue
+        if len(pattern) > MAX_SKIP_LENGTH:
+            raise SkipFoodsError(SKIP_TOO_LONG)
+        if not any(char.isalnum() for char in pattern):
+            raise SkipFoodsError(SKIP_NO_TEXT)
+        found.setdefault(pattern.casefold(), pattern)
+    if len(found) > MAX_SKIP_FOODS:
+        raise SkipFoodsError(SKIP_TOO_MANY)
+    return list(found.values())
+
+
+def _skip_foods(value: Any) -> tuple[str, ...]:
+    """The saved patterns: a list, read as the form would; anything else is the default."""
+    if not isinstance(value, list | tuple):
+        return DEFAULT_SKIP_FOODS
+    found: dict[str, str] = {}
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        pattern = " ".join(item.split())
+        if pattern and len(pattern) <= MAX_SKIP_LENGTH and any(c.isalnum() for c in pattern):
+            found.setdefault(pattern.casefold(), pattern)
+    return tuple(found.values())[:MAX_SKIP_FOODS]
+
+
 @dataclass(frozen=True, slots=True)
 class GroceriesOptions:
     """The basket options of one config entry, with their defaults filled in."""
@@ -195,6 +259,8 @@ class GroceriesOptions:
     """Pounds: a basket under this pays the low-basket charge for delivery (Sainsbury's)."""
     low_basket_charge: Decimal = Decimal(str(DEFAULT_LOW_BASKET_CHARGE))
     """Pounds: delivery for a basket under the threshold, when the slot's price is lower."""
+    skip_foods: tuple[str, ...] = DEFAULT_SKIP_FOODS
+    """Patterns for the foods that are never shopping (basket/skip.py); empty: skip nothing."""
 
     @property
     def delivery_rule(self) -> DeliveryRule:
@@ -219,6 +285,7 @@ class GroceriesOptions:
             approval_expiry=_expiry(options.get(CONF_APPROVAL_EXPIRY)),
             low_basket_threshold=_low_basket_threshold(options.get(CONF_LOW_BASKET_THRESHOLD)),
             low_basket_charge=_low_basket_charge(options.get(CONF_LOW_BASKET_CHARGE)),
+            skip_foods=_skip_foods(options.get(CONF_SKIP_FOODS, DEFAULT_SKIP_FOODS)),
         )
 
     def as_options(self) -> dict[str, Any]:
@@ -232,4 +299,5 @@ class GroceriesOptions:
             CONF_APPROVAL_EXPIRY: self.approval_expiry,
             CONF_LOW_BASKET_THRESHOLD: float(self.low_basket_threshold),
             CONF_LOW_BASKET_CHARGE: float(self.low_basket_charge),
+            CONF_SKIP_FOODS: list(self.skip_foods),
         }

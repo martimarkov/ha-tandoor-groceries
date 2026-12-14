@@ -395,11 +395,16 @@ async def test_options_with_a_gateway_offer_the_basket(
         {"value": "sainsburys", "label": "Sainsbury's"},
     ]
     assert field(result, "pack_choice")[1].config["options"] == ["cheapest", "least_left_over"]
+    # The foods to skip are one text box, with the default patterns one to a line.
+    marker, skip = field(result, "skip_foods")
+    assert marker.description == {"suggested_value": "water\nwater for *\nreserved *water"}
+    assert skip.config["multiline"] is True
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         PANTRY_INPUT
-        | {"mode": "trolley", "retailer": "sainsburys", "pack_choice": "least_left_over"},
+        | {"mode": "trolley", "retailer": "sainsburys", "pack_choice": "least_left_over"}
+        | {"skip_foods": marker.description["suggested_value"]},
     )
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -417,6 +422,7 @@ async def test_options_with_a_gateway_offer_the_basket(
         "low_basket_charge": 7.5,
         "approvers": [],
         "approval_expiry": 30,
+        "skip_foods": ["water", "water for *", "reserved *water"],
     }
 
 
@@ -454,6 +460,101 @@ async def test_options_save_the_low_basket_delivery_numbers(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["low_basket_threshold"] == 40.0
     assert entry.options["low_basket_charge"] == 6.25
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_save_the_foods_to_skip_one_pattern_to_a_line(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        PANTRY_INPUT
+        | {"skip_foods": "  Water  \n\n   \nSalt   and   pepper\nwater\r\n*  ice cubes "},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # Trimmed, blank lines gone, a pattern written twice (in any case) kept once.
+    assert entry.options["skip_foods"] == ["Water", "Salt and pepper", "* ice cubes"]
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_with_the_skip_list_emptied_skip_nothing(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+
+    # An emptied text box is left out of the form's answer altogether.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], PANTRY_INPUT)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["skip_foods"] == []
+    # It stays empty when the form is opened again: the defaults don't come back.
+    again = await hass.config_entries.options.async_init(entry.entry_id)
+    assert field(again, "skip_foods")[0].description == {"suggested_value": ""}
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+@pytest.mark.parametrize(
+    ("typed", "error"),
+    [
+        ("\n".join(f"food {n}" for n in range(101)), "skip_foods_too_many"),
+        ("x" * 101, "skip_foods_too_long"),
+        ("water\n*", "skip_foods_no_text"),
+        ("  ?* \n", "skip_foods_no_text"),
+    ],
+)
+async def test_options_refuse_a_skip_list_that_doesnt_fit(
+    hass: HomeAssistant, config_entry: MockConfigEntry, typed: str, error: str
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], PANTRY_INPUT | {"limit": 99.0, "skip_foods": typed}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"skip_foods": error}
+    # What was typed stays in the box to be put right; nothing was saved.
+    assert field(result, "skip_foods")[0].description == {"suggested_value": typed}
+    assert "skip_foods" not in entry.options
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_accept_the_most_patterns_of_the_longest_length(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+    patterns = [f"{n:03d}" + "x" * 97 for n in range(100)]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], PANTRY_INPUT | {"skip_foods": "\n".join(patterns)}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["skip_foods"] == patterns
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_a_skip_list_error_and_a_count_unit_error_are_both_shown(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"scan_interval": 60, "count_unit": "  ", "skip_foods": "*"}
+    )
+
+    assert result["errors"] == {"count_unit": "count_unit_empty", "skip_foods": "skip_foods_no_text"}
 
 
 @pytest.mark.usefixtures("tandoor", "gateway")
@@ -734,6 +835,7 @@ async def test_options_without_a_gateway_hide_the_basket_and_keep_it(
         "low_basket_charge": 6.0,
         "approvers": [{"user_id": "user-a", "notify": "mobile_app_phone_a"}],
         "approval_expiry": 15,
+        "skip_foods": ["salt", "* ice"],
     }
     entry = MockConfigEntry(
         domain=DOMAIN,

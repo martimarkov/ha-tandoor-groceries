@@ -102,6 +102,7 @@
           "mode": "Mode",
           "retailer": "Shop",
           "pack_choice": "Packs",
+          "skip_foods": "Foods to skip",
           "limit": "Spending limit",
           "low_basket_threshold": "Free-delivery threshold",
           "low_basket_charge": "Delivery under the threshold",
@@ -116,6 +117,7 @@
           "mode": "Dry run builds and prices the basket but writes nothing at the supermarket. Fill trolley also puts it in the real trolley; Book slot books the delivery too. The gateway's own limit can lower this.",
           "retailer": "The shop a basket is built for, until another is chosen on the Groceries device. Only shops that have been logged in on the gateway are offered, plus the fake shop (the gateway's pretend shop).",
           "pack_choice": "Cheapest takes the cheapest packs that cover what's needed; when two cost within 10p of each other, the one leaving less over wins. Least left over takes the packs that leave least over. A food can have its own choice.",
+          "skip_foods": "Foods that are never shopping, such as the water in a recipe. One pattern per line; * stands for anything and capitals don't matter. A food whose name matches a whole pattern is left out of the basket as skipped: it is not searched or priced, and Tandoor is not touched. For example, water skips a food called Water but not Coconut Water, and water for * skips Water for the Rice. Leave it empty to skip nothing.",
           "limit": "Pounds. Goods plus the delivery slot's charge must come to no more than this before a basket can be approved. The gateway has a limit of its own too.",
           "low_basket_threshold": "Pounds. Sainsbury's slot list shows each slot's price for a basket of this much or more, after promotions. A smaller basket pays the charge below instead. Other shops' slot prices are used as listed. Set 0 to count every slot at its listed price.",
           "low_basket_charge": "Pounds. What delivery costs for a basket under the threshold, at Sainsbury's. It counts against the spending limit in place of a slot's listed price when it is higher; a slot that lists more keeps its own price.",
@@ -135,7 +137,10 @@
       }
     },
     "error": {
-      "count_unit_empty": "Choose a count unit, or type one."
+      "count_unit_empty": "Choose a count unit, or type one.",
+      "skip_foods_too_many": "Skip at most 100 foods. Use * to cover several with one pattern.",
+      "skip_foods_too_long": "Each pattern can have at most 100 characters.",
+      "skip_foods_no_text": "Each pattern needs a letter or digit in it: * alone would skip every food."
     },
     "abort": {
       "not_loaded": "Tandoor Groceries isn't connected to Tandoor right now, so the options can't list Tandoor's units and Pantry places. Try again once it has connected."

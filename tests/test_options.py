@@ -9,10 +9,13 @@ import pytest
 from custom_components.tandoor_groceries.basket.delivery import DeliveryRule
 from custom_components.tandoor_groceries.basket.matching import PackChoice
 from custom_components.tandoor_groceries.options import (
+    SKIP_ERRORS,
     Approver,
     GroceriesOptions,
+    SkipFoodsError,
     effective_mode,
     notify_name,
+    parse_skip_foods,
 )
 
 
@@ -36,6 +39,7 @@ def test_defaults_for_an_entry_saved_before_the_basket() -> None:
         "approval_expiry": 30,
         "low_basket_threshold": 50.0,
         "low_basket_charge": 7.5,
+        "skip_foods": ["water", "water for *", "reserved *water"],
     }
 
 
@@ -52,6 +56,7 @@ def test_saved_values_are_read() -> None:
         "approval_expiry": 45,
         "low_basket_threshold": 35.5,
         "low_basket_charge": 6.25,
+        "skip_foods": ["salt", "* ice"],
     }
 
     options = GroceriesOptions.from_options(saved)
@@ -65,6 +70,7 @@ def test_saved_values_are_read() -> None:
         45,
         Decimal("35.5"),
         Decimal("6.25"),
+        ("salt", "* ice"),
     )
     assert options.delivery_rule == DeliveryRule(Decimal("35.5"), Decimal("6.25"))
     assert options.as_options() == saved
@@ -103,6 +109,10 @@ def test_approvers_are_read_with_care() -> None:
         {"low_basket_threshold": "lots", "low_basket_charge": None},
         {"low_basket_threshold": True, "low_basket_charge": []},
         {"low_basket_threshold": float("nan"), "low_basket_charge": float("inf")},
+        {"skip_foods": None},
+        {"skip_foods": "water"},
+        {"skip_foods": {"water": True}},
+        {"skip_foods": 7},
     ],
 )
 def test_values_that_dont_fit_read_as_the_defaults(saved: dict) -> None:
@@ -147,3 +157,91 @@ def test_the_lower_of_the_mode_and_the_gateways_cap(
     mode: str, cap: str | None, expected: str
 ) -> None:
     assert effective_mode(mode, cap) == expected
+
+
+# -- the foods to skip ----------------------------------------------------------------------------
+
+
+def test_the_default_skip_list_is_recipe_water() -> None:
+    assert GroceriesOptions().skip_foods == ("water", "water for *", "reserved *water")
+    assert GroceriesOptions.from_options({}).skip_foods == GroceriesOptions().skip_foods
+
+
+def test_an_empty_skip_list_is_kept_and_skips_nothing() -> None:
+    options = GroceriesOptions.from_options({"skip_foods": []})
+
+    assert options.skip_foods == ()
+    assert options.as_options()["skip_foods"] == []
+
+
+def test_saved_skip_patterns_are_read_with_care() -> None:
+    saved = {
+        "skip_foods": [
+            "  Water   for *  ",
+            "water for *",  # twice, in another case below
+            "WATER FOR *",
+            "",
+            "   ",
+            "*",  # nothing to match on
+            7,
+            None,
+            ["water"],
+            "x" * 101,
+            "salt",
+        ]
+    }
+
+    assert GroceriesOptions.from_options(saved).skip_foods == ("Water for *", "salt")
+    assert GroceriesOptions.from_options({"skip_foods": ("a", "b")}).skip_foods == ("a", "b")
+
+
+def test_only_the_most_patterns_are_read() -> None:
+    saved = {"skip_foods": [f"food {n}" for n in range(150)]}
+
+    assert GroceriesOptions.from_options(saved).skip_foods == tuple(f"food {n}" for n in range(100))
+
+
+@pytest.mark.parametrize(
+    ("typed", "patterns"),
+    [
+        ("", []),
+        (None, []),
+        ("   \n\n  \r\n", []),
+        ("water", ["water"]),
+        ("  Water for *  \nreserved *water\n", ["Water for *", "reserved *water"]),
+        ("a\r\nb\rc\nd", ["a", "b", "c", "d"]),
+        ("salt  and\t pepper", ["salt and pepper"]),
+        ("Water\nwater\nWATER", ["Water"]),
+        ("x" * 100, ["x" * 100]),
+        ("*water*", ["*water*"]),
+        ("[ab]c ?at", ["[ab]c ?at"]),
+    ],
+)
+def test_the_skip_list_typed_in_the_form_is_trimmed_one_pattern_a_line(
+    typed: str | None, patterns: list[str]
+) -> None:
+    assert parse_skip_foods(typed) == patterns
+
+
+@pytest.mark.parametrize(
+    ("typed", "key"),
+    [
+        ("x" * 101, "skip_foods_too_long"),
+        ("fine\n" + "x" * 101, "skip_foods_too_long"),
+        ("*", "skip_foods_no_text"),
+        ("water\n * ? \n", "skip_foods_no_text"),
+        ("\n".join(f"food {n}" for n in range(101)), "skip_foods_too_many"),
+    ],
+)
+def test_a_skip_list_that_doesnt_fit_says_why(typed: str, key: str) -> None:
+    with pytest.raises(SkipFoodsError) as raised:
+        parse_skip_foods(typed)
+
+    assert raised.value.key == key
+    assert key in SKIP_ERRORS
+
+
+def test_repeats_are_not_counted_against_the_most_patterns() -> None:
+    typed = "\n".join(f"food {n % 100}" for n in range(250))
+
+    assert len(parse_skip_foods(typed)) == 100
