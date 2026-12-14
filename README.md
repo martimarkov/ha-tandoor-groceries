@@ -86,8 +86,17 @@ it runs a dry run, which writes nothing.
   **limit** (goods plus the delivery charge, £120 by default), how many
   **minutes an approval stays valid** (30), and the **approvers**, the Home
   Assistant users who may approve and cancel a basket (nobody by default, so
-  nobody can approve until you choose them). Each approver can also be given the
-  notify service of their phone.
+  nobody can approve until you choose them).
+- **Approvers and their phones:** after you choose the approvers and press
+  Submit, one more form for each of them (in the order chosen, titled with their
+  name) asks which phone gets the basket notification. It is a dropdown of the
+  phones linked to that person in Home Assistant (Settings, People: the Home
+  Assistant app's devices among their device trackers); if none is linked, every
+  phone with the app is listed. Leave it empty for an approver with no phone
+  (they can still approve from the card); a person with exactly one phone starts
+  on it, and a phone saved earlier stays selectable even if it is no longer
+  listed. What is saved is each approver's user and the phone's notify service
+  (`mobile_app_<phone's name>`), as before.
 - **Delivery for a small basket:** Sainsbury's slot list shows each slot's price
   for a basket of £50 or more (after promotions); below that every slot costs
   £7.50. So at Sainsbury's the limit is checked with the **delivery charge under
