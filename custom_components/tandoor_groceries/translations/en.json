@@ -120,23 +120,17 @@
           "low_basket_threshold": "Pounds. Sainsbury's slot list shows each slot's price for a basket of this much or more, after promotions. A smaller basket pays the charge below instead. Other shops' slot prices are used as listed. Set 0 to count every slot at its listed price.",
           "low_basket_charge": "Pounds. What delivery costs for a basket under the threshold, at Sainsbury's. It counts against the spending limit in place of a slot's listed price when it is higher; a slot that lists more keeps its own price.",
           "approval_expiry": "Minutes, from the moment Approve is tapped. After that the approval lapses and the basket has to be approved again.",
-          "approvers": "The Home Assistant users who may approve or cancel a basket, from the card or from their phone. Nobody else can, and neither can an automation. Choose up to 4; the next form asks for each one's phone."
+          "approvers": "The Home Assistant users who may approve or cancel a basket, from the card or from their phone. Nobody else can, and neither can an automation. Choose up to 4; you then choose each one's phone, one form at a time."
         }
       },
-      "approvers": {
-        "title": "Approvers' phones",
-        "description": "Choose the phone each approver gets the basket notification on, in this order: {approvers}.",
+      "approver": {
+        "title": "Phone for {name}",
+        "description": "Choose the phone {name} gets the basket notification on.",
         "data": {
-          "notify_1": "Phone of approver 1",
-          "notify_2": "Phone of approver 2",
-          "notify_3": "Phone of approver 3",
-          "notify_4": "Phone of approver 4"
+          "notify": "Phone"
         },
         "data_description": {
-          "notify_1": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone.",
-          "notify_2": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone.",
-          "notify_3": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone.",
-          "notify_4": "The notify service of the Home Assistant app on their phone, such as mobile_app_phone_a. Leave empty for an approver with no phone."
+          "notify": "The phones linked to this person in Home Assistant (Settings, People). If none is linked, every phone with the Home Assistant app is listed. Leave it empty if they have no phone: they can still approve from the card."
         }
       }
     },

@@ -68,6 +68,19 @@ def test_every_flow_error_and_abort_has_text() -> None:
     assert used_aborts <= set(config["abort"]) | set(options["abort"])
 
 
+def test_the_approver_form_has_the_text_the_flow_needs() -> None:
+    """Each approver's form is titled with their name; the one form for all of them is gone."""
+    steps = load("strings.json")["options"]["step"]
+    approver = steps["approver"]
+
+    assert "approvers" not in steps
+    assert set(approver["data"]) == set(approver["data_description"]) == {"notify"}
+    assert "{name}" in approver["title"] and "{name}" in approver["description"]
+    source = (COMPONENT / "config_flow.py").read_text()
+    assert 'step_id="approver"' in source
+    assert 'description_placeholders={"name":' in source
+
+
 def _keys(module: object) -> set[str]:
     """A module's string constants that look like translation keys ("changed_in_tandoor")."""
     return {

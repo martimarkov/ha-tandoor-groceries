@@ -40,14 +40,16 @@ With a gateway set, the options also hold the basket's mode, shop and pack choic
 (options.py ``GroceriesOptions``), and what approving it needs (PLAN.md 5.6): the spending
 limit, what delivery costs under the free-delivery threshold (``low_basket_threshold`` and
 ``low_basket_charge``), how many minutes an approval stays valid, and the Home Assistant users
-who may approve (up to ``MAX_APPROVERS``). Choosing approvers opens a second form, a notify service for each
-(``mobile_app_...``, picked from the ones Home Assistant has or typed in; it may be left
-empty for an approver who has no phone). Saving with nobody chosen clears the approvers.
-The basket's other options are the mode, shop and pack choice. The shops are the ones the gateway's health answer lists as
-switched on that have had a login there, and the fake shop (gateway/models.py
-``listed_retailers``); the saved shop stays offered while it is switched on. If the gateway
-doesn't answer, only the saved shop and the fake shop are offered. Without a gateway these keys
-aren't shown, and their saved values are kept.
+who may approve (up to ``MAX_APPROVERS``). Choosing approvers opens one more form for each of
+them, in the order chosen (the ``approver`` step, titled with their name): a dropdown of the
+phones to choose from (approvers.py ``phone_choices``: the phones of the person linked to that
+user, else every phone with the Home Assistant app), which may be left empty for an approver who
+has no phone. Saving with nobody chosen clears the approvers.
+The basket's other options are the mode, shop and pack choice. The shops are the ones the
+gateway's health answer lists as switched on that have had a login there, and the fake shop
+(gateway/models.py ``listed_retailers``); the saved shop stays offered while it is switched on.
+If the gateway doesn't answer, only the saved shop and the fake shop are offered. Without a
+gateway these keys aren't shown, and their saved values are kept.
 """
 
 from __future__ import annotations
@@ -81,6 +83,7 @@ from homeassistant.helpers.selector import (
 )
 from yarl import URL
 
+from .approvers import person_name, phone_choices
 from .basket.matching import PackChoice
 from .const import (
     CONF_APPROVAL_EXPIRY,
@@ -594,18 +597,15 @@ def _groceries_schema(
     }
 
 
-def notify_field(position: int) -> str:
-    """The name of the form field for the ``position``-th approver's notify service (from 1)."""
-    return f"notify_{position}"
-
-
 class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
     """Options: poll interval, count unit, Pantry places and the basket's. Saving reloads."""
 
     def __init__(self) -> None:
-        """Hold what the first form saved while the approvers' form is open."""
+        """Hold what the first form saved while the approvers' forms are open."""
         self._saved: dict[str, Any] = {}
         self._approvers: list[str] = []
+        self._phones: list[str | None] = []
+        """The phone chosen for each approver so far, in the order of ``_approvers``."""
 
     async def _users(self) -> dict[str, str]:
         """The Home Assistant users who can approve: active, and not a system user."""
@@ -655,8 +655,8 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
                     **groceries.as_options(),
                 }
                 if chosen:
-                    self._saved, self._approvers = saved, chosen
-                    return await self.async_step_approvers()
+                    self._saved, self._approvers, self._phones = saved, chosen, []
+                    return await self.async_step_approver()
                 return self.async_create_entry(data=saved)
 
         current = PantryOptions.from_options(entry.options)
@@ -724,46 +724,49 @@ class TandoorGroceriesOptionsFlow(OptionsFlowWithReload):
             errors=errors,
         )
 
-    async def async_step_approvers(
+    async def _approver_name(self, user_id: str) -> str:
+        """What to call an approver: their Home Assistant user's name, else their person's."""
+        user = await self.hass.auth.async_get_user(user_id)
+        return (user.name if user else None) or person_name(self.hass, user_id) or user_id
+
+    async def async_step_approver(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the notify service of each approver chosen; it may stay empty."""
+        """Ask for the phone of the next approver; it may stay empty. The last one saves."""
+        position = len(self._phones)
+        if user_input is not None:
+            self._phones.append(notify_name(user_input.get(CONF_NOTIFY)))
+            position += 1
+            if position >= len(self._approvers):
+                approvers = [
+                    {CONF_USER: user_id, CONF_NOTIFY: notify}
+                    for user_id, notify in zip(self._approvers, self._phones, strict=True)
+                ]
+                return self.async_create_entry(data={**self._saved, CONF_APPROVERS: approvers})
+
+        user_id = self._approvers[position]
         saved = {
             approver.user_id: approver.notify
             for approver in GroceriesOptions.from_options(self.config_entry.options).approvers
         }
-        if user_input is not None:
-            approvers = [
-                {
-                    CONF_USER: user_id,
-                    CONF_NOTIFY: notify_name(user_input.get(notify_field(position))),
-                }
-                for position, user_id in enumerate(self._approvers, start=1)
-            ]
-            return self.async_create_entry(data={**self._saved, CONF_APPROVERS: approvers})
-
-        users = await self._users()
-        services = sorted(
-            name
-            for name in self.hass.services.async_services_for_domain("notify")
-            if name.startswith("mobile_app_")
-        )
+        choices = phone_choices(self.hass, user_id, saved.get(user_id))
         return self.async_show_form(
-            step_id="approvers",
+            step_id="approver",
             data_schema=probatio.Schema(
                 {
                     probatio.Optional(
-                        notify_field(position),
-                        description={"suggested_value": saved.get(user_id)},
+                        CONF_NOTIFY, description={"suggested_value": choices.suggested}
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=services, custom_value=True, mode=SelectSelectorMode.DROPDOWN
+                            options=[
+                                SelectOptionDict(value=phone.service, label=phone.label)
+                                for phone in choices.phones
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
                         )
                     )
-                    for position, user_id in enumerate(self._approvers, start=1)
                 }
             ),
-            description_placeholders={
-                "approvers": ", ".join(users.get(user_id, user_id) for user_id in self._approvers)
-            },
+            description_placeholders={"name": await self._approver_name(user_id)},
+            last_step=position == len(self._approvers) - 1,
         )
