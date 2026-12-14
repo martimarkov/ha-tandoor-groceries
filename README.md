@@ -83,11 +83,20 @@ it runs a dry run, which writes nothing.
   only Dry run is used so far), the shop the basket is built for (the gateway's
   pretend `fake` shop by default), and how packs are chosen (Cheapest, the
   default, or Least left over). Three more are about approving: the spending
-  **limit** (goods plus the slot's delivery charge, £120 by default), how many
+  **limit** (goods plus the delivery charge, £120 by default), how many
   **minutes an approval stays valid** (30), and the **approvers**, the Home
   Assistant users who may approve and cancel a basket (nobody by default, so
   nobody can approve until you choose them). Each approver can also be given the
   notify service of their phone.
+- **Delivery for a small basket:** Sainsbury's slot list shows each slot's price
+  for a basket of £50 or more (after promotions); below that every slot costs
+  £7.50. So at Sainsbury's the limit is checked with the **delivery charge under
+  the threshold** (£7.50), or with the slot's own price if that is higher, when
+  the goods come to less than the **free-delivery threshold** (£50); both are
+  options. Other shops, and the fake shop, count the slot's listed price, and a
+  threshold of 0 does the same at Sainsbury's. A change of these options that
+  changes the charge gives the basket a new fingerprint, so an earlier approval
+  or notification no longer applies.
 - **Which shops are offered:** the shop option, the shop select and
   `build_basket` offer only the shops the gateway has switched on that have had
   a login there (expired counts; never logged in, or not checked yet since the
@@ -132,7 +141,9 @@ entry_id: 01JEXAMPLE0000000000000000   # only with several Tandoor Groceries ent
 ```
 
 At the top: the shop, the delivery slot, the mode, the total, what is spent
-against the limit (the goods plus the delivery charge, red when over), when the
+against the limit (the goods plus the delivery charge, red when over, with a
+line such as "£7.50 delivery (under £50; £4.00 from £50)" when a small basket
+pays the low-basket charge instead of the slot's listed price), when the
 basket was built with its fingerprint, and "Ready" or how many things need a look. Then
 each line: the food, what is needed (and what the Pantry has), the product with
 its size and price, and badges (NEW, check units, usual product unavailable,
