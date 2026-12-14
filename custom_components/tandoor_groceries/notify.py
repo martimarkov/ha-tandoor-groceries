@@ -203,6 +203,11 @@ class BasketNotifier:
         items = sum(line.qty for line in proposal.lines)
         covered = sum(item.reason == "covered" for item in proposal.left_out)
         parts = [runner.slot_label or "No slot chosen", plural(items, "item")]
+        if proposal.delivery_note is not None and proposal.delivery is not None:
+            threshold = runner.delivery_rule.threshold
+            parts.insert(
+                1, f"{pounds(proposal.delivery)} delivery as it is under {pounds(threshold)}"
+            )
         if covered:
             parts.append(f"{covered} covered by the Pantry")
         message = " \u00b7 ".join(parts)

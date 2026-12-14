@@ -90,7 +90,14 @@ from ..gateway.models import PrepareResult, Product, Slot
 from ..shopping.merge import ShoppingLine
 from ..tandoor.models import Food
 from ..options import Approver, notify_name
-from .approval import Approval, DryRunResult, plural, pounds, would_fill_text
+from .approval import (
+    Approval,
+    DryRunResult,
+    low_basket_text,
+    plural,
+    pounds,
+    would_fill_text,
+)
 from .builder import (
     Decisions,
     Proposal,
@@ -101,6 +108,7 @@ from .builder import (
     async_source,
     available,
 )
+from .delivery import DeliveryRule, delivery_charge
 from .matching import Flag, PackChoice
 from .memory import ProductMemory, Remembered, RememberedProduct, search_text
 
@@ -294,7 +302,8 @@ class SlotChoice:
     slot_id: str
     label: str
     price: Decimal | None = None
-    """The delivery charge; None when the shop gave none (approving is then refused)."""
+    """The slot's listed price; None when the shop gave none (approving is then refused). The
+    charge that counts against the limit may be higher (``delivery_charge``)."""
 
 
 class _Failed(Exception):
@@ -506,6 +515,7 @@ class BasketRunner:
         default_retailer: str,
         pack_choice: PackChoice,
         limit: Decimal = Decimal(DEFAULT_LIMIT),
+        delivery_rule: DeliveryRule = DeliveryRule(),
         approvers: tuple[Approver, ...] = (),
         approval_expiry: timedelta = timedelta(minutes=DEFAULT_APPROVAL_EXPIRY),
         lines: Callable[[], Iterable[ShoppingLine]],
@@ -530,6 +540,7 @@ class BasketRunner:
         self._default_retailer = default_retailer
         self._pack_choice = pack_choice
         self._limit = limit
+        self._delivery_rule = delivery_rule
         self._approvers = approvers
         self._approval_expiry = approval_expiry
         self._expiry: CALLBACK_TYPE | None = None
@@ -588,8 +599,13 @@ class BasketRunner:
 
     @property
     def limit(self) -> Decimal:
-        """What goods plus the slot's delivery charge may come to, from the options."""
+        """What goods plus the delivery charge that counts may come to, from the options."""
         return self._limit
+
+    @property
+    def delivery_rule(self) -> DeliveryRule:
+        """The low-basket threshold and charge, from the options (``delivery_charge``)."""
+        return self._delivery_rule
 
     @property
     def approvers(self) -> tuple[Approver, ...]:
@@ -641,9 +657,14 @@ class BasketRunner:
             except KeyError:
                 self.slot = None
         proposal = data.get("proposal")
+        rebased = False
         if isinstance(proposal, dict):
             try:
-                self.proposal = Proposal.from_dict(proposal)
+                loaded = Proposal.from_dict(proposal)
+                # Under today's options: a changed delivery charge is a new fingerprint, so an
+                # approval or a notification made under the old ones is refused.
+                self.proposal = loaded.with_delivery_rule(self._delivery_rule)
+                rebased = self.proposal.fingerprint != loaded.fingerprint
                 built_at = data.get("built_at")
                 self.built_at = dt_util.parse_datetime(built_at) if built_at else None
                 self.slot_label = data.get("slot_label")
@@ -678,6 +699,13 @@ class BasketRunner:
         self.status = status
         if status is Status.DRY_RUN_DONE and self.approval is not None:
             self._arm_expiry(self.approval)
+        if rebased and self.proposal is not None:
+            LOGGER.debug(
+                "The delivery options changed: basket %s is now %s",
+                loaded.short_fingerprint,
+                self.proposal.short_fingerprint,
+            )
+            await self._save()
 
     async def _save(self) -> None:
         await self._store.async_save(
@@ -814,6 +842,7 @@ class BasketRunner:
                 list(self._lines()),
                 slot_id=self.slot.slot_id if self.slot else None,
                 slot_price=self.slot.price if self.slot else None,
+                delivery_rule=self._delivery_rule,
                 pack_choice=self._pack_choice,
                 decisions=self._carry_over(),
             )
@@ -1091,10 +1120,10 @@ class BasketRunner:
         """Send the dry ``prepare``, wait for it, and read its answer (see ``async_approve_as``).
 
         The limit the gateway holds the approved goods total to is Home Assistant's limit less
-        the delivery charge, which only Home Assistant knows; ``approved_total`` stays the goods
-        total, so the 10% drift test isn't skewed.
+        the delivery charge that counts (``delivery_charge``), which only Home Assistant knows;
+        ``approved_total`` stays the goods total, so the 10% drift test isn't skewed.
         """
-        charge = proposal.slot_price or Decimal(0)
+        charge = proposal.delivery or Decimal(0)
         limit = max(self._limit - charge, Decimal("0.01"))
         body = proposal.prepare_body(approval.approval_id, "dry", limit)
         shop = self.shop(proposal.retailer)
@@ -1185,7 +1214,9 @@ class BasketRunner:
                 True,
             )
         goods = answer.repriced_total if answer.repriced_total is not None else proposal.total
-        delivery = proposal.slot_price
+        # At today's prices: a basket that fell under the threshold pays the low-basket charge.
+        charge = delivery_charge(self._delivery_rule, proposal.retailer, goods, proposal.slot_price)
+        delivery = charge.counted
         reasons = list(answer.reasons)
         if answer.needs_reapproval and not reasons:
             reasons.append("drift")
@@ -1209,7 +1240,12 @@ class BasketRunner:
             reasons=tuple(reasons),
             moved=tuple(dict(x) for x in answer.moved),
             missing=tuple(dict(x) for x in answer.missing),
-            summary=would_fill_text(items, goods, label),
+            summary=would_fill_text(
+                items,
+                goods,
+                label,
+                low_basket_text(charge, self._delivery_rule.threshold),
+            ),
         )
         message = _reapproval_text(result, self._limit) if reasons else None
         return replace(approval, result=result, message=message)

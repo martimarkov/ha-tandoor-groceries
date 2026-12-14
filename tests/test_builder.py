@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import replace
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -20,6 +22,7 @@ from custom_components.tandoor_groceries.basket.builder import (
     async_build_proposal,
     async_source,
 )
+from custom_components.tandoor_groceries.basket.delivery import DeliveryRule
 from custom_components.tandoor_groceries.basket.matching import Flag, PackChoice
 from custom_components.tandoor_groceries.basket.memory import ProductMemory, RememberedProduct
 from custom_components.tandoor_groceries.gateway.api import GatewayClient, GatewayUpstreamError
@@ -758,6 +761,112 @@ async def test_the_slots_price_is_in_the_fingerprint_and_the_spend(
     assert Proposal.from_dict(saved).slot_price == Decimal("1.5")
     assert Proposal.from_dict(saved).changed().fingerprint == priced.fingerprint
     assert Proposal.from_dict({k: v for k, v in saved.items() if k != "slot_price"}).slot_price is None
+
+
+def old_fingerprint(proposal: Proposal) -> str:
+    """The fingerprint as it was computed before the delivery rule: no delivery charge in it."""
+    payload: dict[str, Any] = {
+        "retailer": proposal.retailer,
+        "slot": proposal.slot_id,
+        "lines": sorted(
+            (
+                {
+                    "foods": sorted(line.food_ids),
+                    "product": line.product_uid,
+                    "qty": line.qty,
+                    "unit_price": f"{line.unit_price:.2f}",
+                }
+                for line in proposal.lines
+            ),
+            key=lambda x: (x["product"], x["foods"]),
+        ),
+    }
+    if proposal.slot_id is not None:
+        payload["slot_price"] = (
+            f"{proposal.slot_price:.2f}" if proposal.slot_price is not None else None
+        )
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+async def test_the_delivery_charge_counts_in_the_spend_and_only_a_different_one_in_the_fingerprint(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    lines = [line(ONION, 3), line(MINCE, 1, "kg")]
+    slot, rule = "fake-2026-12-10-08", DeliveryRule(Decimal(50), Decimal("7.50"))
+    kwargs: dict[str, Any] = {"slot_id": slot, "slot_price": Decimal(4), "delivery_rule": rule}
+
+    def sainsburys(**more: Any) -> Any:
+        return async_build_proposal(gw, Memory(), "sainsburys", lines, **(kwargs | more))
+
+    low = await sainsburys()
+    listed = await sainsburys(delivery_rule=None)
+    off = await sainsburys(delivery_rule=DeliveryRule(Decimal(0), Decimal("7.50")))
+    dearer = await sainsburys(delivery_rule=DeliveryRule(Decimal(50), Decimal("8")))
+    fake = await build(gw, lines, **kwargs)
+
+    # Under £50 at Sainsbury's the low-basket charge counts, the listed price is kept beside it.
+    assert (low.slot_price, low.delivery, low.delivery_note) == (
+        Decimal(4), Decimal("7.50"), "low_basket",
+    )
+    assert low.spend == low.total + Decimal("7.50")
+    assert len({low.fingerprint, listed.fingerprint, dearer.fingerprint}) == 3
+    assert dearer.delivery == Decimal(8)
+    # Where the listed price counts, the fingerprint is what it was before the rule.
+    for unchanged in (listed, off, fake):
+        assert (unchanged.delivery, unchanged.delivery_note) == (Decimal(4), None)
+        assert unchanged.fingerprint == old_fingerprint(unchanged)
+    assert listed.fingerprint == off.fingerprint
+    assert low.fingerprint != old_fingerprint(low)
+    # No slot, no charge: the fingerprint is the one from before slots had a price.
+    none = await sainsburys(slot_id=None, slot_price=None)
+    assert (none.delivery, none.spend) == (None, none.total)
+    assert none.fingerprint == old_fingerprint(none)
+
+
+async def test_a_saved_basket_reads_its_delivery_charge_and_is_counted_again_under_new_options(
+    gateway: FakeGateway, gw: GatewayClient
+) -> None:
+    lines = [line(ONION, 3), line(MINCE, 1, "kg")]
+    rule = DeliveryRule(Decimal(50), Decimal("7.50"))
+    built = await async_build_proposal(
+        gw, Memory(), "sainsburys", lines,
+        slot_id="fake-2026-12-10-08", slot_price=Decimal(4), delivery_rule=rule,
+    )
+
+    saved = json.loads(json.dumps(built.as_dict()))
+    loaded = Proposal.from_dict(saved)
+    assert saved["delivery"] == "7.50"
+    assert (loaded.slot_price, loaded.delivery, loaded.fingerprint) == (
+        Decimal(4), Decimal("7.50"), built.fingerprint,
+    )
+    # The same rule keeps the basket as it is (and its fingerprint); the rule is not saved.
+    assert loaded.delivery_rule is None
+    assert loaded.with_delivery_rule(rule) == built
+    # Changed numbers that change the charge change the fingerprint, to the one a build under
+    # them would have; and back again.
+    other = DeliveryRule(Decimal(50), Decimal("8"))
+    rebased = loaded.with_delivery_rule(other)
+    assert (rebased.delivery, rebased.delivery_rule) == (Decimal(8), other)
+    assert rebased.fingerprint != built.fingerprint
+    assert rebased.fingerprint == (
+        await async_build_proposal(
+            gw, Memory(), "sainsburys", lines,
+            slot_id="fake-2026-12-10-08", slot_price=Decimal(4), delivery_rule=other,
+        )
+    ).fingerprint
+    assert rebased.with_delivery_rule(rule).fingerprint == built.fingerprint
+    # A change of the basket keeps the rule it was built under.
+    assert rebased.changed().fingerprint == rebased.fingerprint
+    # Saved before the rule existed: the listed price was the charge, and its fingerprint holds.
+    legacy = {k: v for k, v in saved.items() if k != "delivery"} | {
+        "fingerprint": old_fingerprint(replace(built, delivery=Decimal(4)))
+    }
+    old = Proposal.from_dict(legacy)
+    assert (old.delivery, old.fingerprint) == (Decimal(4), legacy["fingerprint"])
+    assert old.with_delivery_rule(None).fingerprint == legacy["fingerprint"]
+    assert old.with_delivery_rule(rule).delivery == Decimal("7.50")
+    assert old.with_delivery_rule(rule).fingerprint == built.fingerprint
 
 
 async def test_the_prepare_body(gateway: FakeGateway, gw: GatewayClient) -> None:

@@ -23,7 +23,11 @@ everything else.
 The result is a ``Proposal``. Its ``fingerprint`` is a SHA-256 over the retailer, the slot and
 its delivery price, and every line's foods, product, quantity and unit price: any change to the
 basket changes it, so does a change to the slot's price. ``Proposal.spend`` is what the spending
-limit is held against: the goods plus the slot's delivery charge.
+limit is held against: the goods plus the delivery charge that counts (``Proposal.delivery``,
+worked out by ``delivery.delivery_charge``: the slot's listed price, or at Sainsbury's below the
+free-delivery threshold the low-basket charge). When that charge is not the listed price it is in
+the fingerprint too, so approving or a notification made under other options is refused; for every
+other basket the fingerprint is what it was before the rule.
 ``Proposal.prepare_body`` gives the exact /v1/prepare body.
 
 **Changing a basket** (the card's actions, runner.py). A proposal keeps what it was built from:
@@ -72,6 +76,7 @@ from ..gateway.api import GatewayClient, PrepareLine, clean_query, prepare_body
 from ..gateway.models import LookupResult, Product, QueryError, UnitPrice
 from ..shopping.merge import ShoppingLine
 from ..tandoor.models import Food
+from .delivery import LOW_BASKET, DeliveryRule, delivery_charge
 from .matching import (
     MANY_PACKS,
     MAX_QTY,
@@ -397,12 +402,26 @@ class Proposal:
     """Each food's sourcing: every food it buys or didn't find, and any sourced since."""
     decisions: Decisions = field(default_factory=Decisions)
     slot_price: Decimal | None = None
-    """The slot's delivery price when it was built; None for no slot, or one without a price."""
+    """The slot's delivery price as the slot list gave it when the basket was built; None for no
+    slot, or one without a price."""
+    delivery: Decimal | None = None
+    """The delivery charge that counts against the limit (``delivery_charge``): ``slot_price``,
+    or more for a small basket at Sainsbury's; None for no slot, or one without a price."""
+    delivery_rule: DeliveryRule | None = None
+    """The low-basket numbers ``delivery`` was worked out with (the options; not saved)."""
 
     @property
     def spend(self) -> Decimal:
-        """What the spending limit is held against: the goods plus the slot's delivery charge."""
-        return self.total + (self.slot_price or Decimal(0))
+        """What the spending limit is held against: the goods plus the delivery charge."""
+        return self.total + (self.delivery or Decimal(0))
+
+    @property
+    def delivery_note(self) -> Literal["low_basket"] | None:
+        """``low_basket`` when the delivery charge counted is the low-basket charge, not the
+        slot's listed price."""
+        if self.delivery is not None and self.slot_price is not None:
+            return LOW_BASKET if self.delivery > self.slot_price else None
+        return None
 
     @property
     def short_fingerprint(self) -> str:
@@ -482,6 +501,23 @@ class Proposal:
             self.sourcing if sourcing is None else sourcing,
             self.decisions if decisions is None else decisions,
             slot_price=self.slot_price,
+            delivery_rule=self.delivery_rule,
+        )
+
+    def with_delivery_rule(self, rule: DeliveryRule | None) -> Proposal:
+        """The basket under these low-basket numbers (the options, which may have changed since
+        it was saved). A different delivery charge gives a new fingerprint; the same one keeps
+        it, so a basket saved by an older version keeps its own."""
+        charge = delivery_charge(rule, self.retailer, self.total, self.slot_price).counted
+        if charge == self.delivery:
+            return replace(self, delivery_rule=rule)
+        return replace(
+            self,
+            delivery=charge,
+            delivery_rule=rule,
+            fingerprint=fingerprint(
+                self.retailer, self.slot_id, self.lines, self.slot_price, charge
+            ),
         )
 
     def prepare_body(
@@ -504,6 +540,7 @@ class Proposal:
             "retailer": self.retailer,
             "slot_id": self.slot_id,
             "slot_price": _money_text(self.slot_price),
+            "delivery": _money_text(self.delivery),
             "total": str(self.total),
             "fingerprint": self.fingerprint,
             "lines": [line.as_dict() for line in self.lines],
@@ -565,6 +602,7 @@ class Proposal:
                 for line in lines
             )
         slot_id = data.get("slot_id")
+        slot_price = _money(data.get("slot_price"))
         return cls(
             retailer=str(data["retailer"]),
             slot_id=str(slot_id) if slot_id is not None else None,
@@ -578,7 +616,9 @@ class Proposal:
             else None,
             sourcing=sourcing,
             decisions=Decisions.from_dict(data.get("decisions") or {}),
-            slot_price=_money(data.get("slot_price")),
+            slot_price=slot_price,
+            # Saved before the rule existed: the listed price was what counted.
+            delivery=_money(data["delivery"]) if "delivery" in data else slot_price,
         )
 
 
@@ -679,9 +719,11 @@ def fingerprint(
     slot_id: str | None,
     lines: Iterable[ProposalLine],
     slot_price: Decimal | None = None,
+    delivery: Decimal | None = None,
 ) -> str:
     """SHA-256 over the retailer, the slot (and its price) and every line's foods, product, qty
-    and unit price. A basket without a slot has the fingerprint it always had."""
+    and unit price. A basket without a slot has the fingerprint it always had; so does one whose
+    delivery charge is the slot's price. A different charge (``delivery_charge``) is hashed too."""
     payload: dict[str, Any] = {
         "retailer": retailer,
         "slot": slot_id,
@@ -700,6 +742,8 @@ def fingerprint(
     }
     if slot_id is not None:
         payload["slot_price"] = f"{slot_price:.2f}" if slot_price is not None else None
+        if delivery is not None and slot_price is not None and delivery != slot_price:
+            payload["delivery"] = f"{delivery:.2f}"
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -750,13 +794,15 @@ async def async_build_proposal(
     buy_anyway: Collection[int] = frozenset(),
     slot_id: str | None = None,
     slot_price: Decimal | None = None,
+    delivery_rule: DeliveryRule | None = None,
     pack_choice: PackChoice = PackChoice.CHEAPEST,
     decisions: Decisions | None = None,
 ) -> Proposal:
     """Build the basket for ``retailer`` from the shopping lines (see the module notes).
 
     ``decisions`` are the card's choices carried over from the basket before (runner.py); a
-    "buy anyway" food in ``buy_anyway`` is added to them.
+    "buy anyway" food in ``buy_anyway`` is added to them. ``delivery_rule`` is the low-basket
+    numbers from the options; without it the slot's listed price is the delivery charge.
     """
     shopping = tuple(lines)
     decisions = decisions if decisions is not None else Decisions()
@@ -768,7 +814,15 @@ async def async_build_proposal(
     sourcing = await async_source(
         client, memory, retailer, (line.food for line in wanted), pack_choice=pack_choice
     )
-    return assemble(retailer, slot_id, shopping, sourcing, decisions, slot_price=slot_price)
+    return assemble(
+        retailer,
+        slot_id,
+        shopping,
+        sourcing,
+        decisions,
+        slot_price=slot_price,
+        delivery_rule=delivery_rule,
+    )
 
 
 def classify(
@@ -873,6 +927,7 @@ def assemble(
     decisions: Decisions,
     *,
     slot_price: Decimal | None = None,
+    delivery_rule: DeliveryRule | None = None,
 ) -> Proposal:
     """Put the basket together from its shopping lines, its foods' sourcing and the decisions.
 
@@ -919,6 +974,7 @@ def assemble(
 
     lines = tuple(_decided(line, sourcing, decisions) for line in _merge([*used, *searched]))
     total = sum((line.line_total for line in lines), Decimal(0))
+    delivery = delivery_charge(delivery_rule, retailer, total, slot_price).counted
     return Proposal(
         retailer=retailer,
         slot_id=slot_id,
@@ -926,11 +982,13 @@ def assemble(
         left_out=tuple(left_out),
         unmatched=(*no_name, *not_found),
         total=total,
-        fingerprint=fingerprint(retailer, slot_id, lines, slot_price),
+        fingerprint=fingerprint(retailer, slot_id, lines, slot_price, delivery),
         shopping=shopping,
         sourcing=dict(sourcing),
         decisions=decisions,
         slot_price=slot_price,
+        delivery=delivery,
+        delivery_rule=delivery_rule,
     )
 
 

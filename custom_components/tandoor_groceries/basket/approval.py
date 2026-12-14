@@ -19,7 +19,8 @@ A ``DryRunResult`` is the gateway's answer to the dry prepare, kept as numbers a
 card can show: how many items and lines it would fill and for how much, the delivery charge
 HA knows (the gateway never sees it), how far the prices moved from those approved, the lines
 that moved more than 25% or went missing, the reasons re-approval is needed, and the summary
-HA builds ("Would fill 23 items, £64.20, and book Thu 10 Dec 08:00–09:00, £1.50").
+HA builds ("Would fill 23 items, £64.20, and book Thu 10 Dec 08:00–09:00, £1.50"; a small
+Sainsbury's basket adds "Delivery counts as £7.50, not £4.00, because the basket is under £50").
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
+
+from .delivery import LOW_BASKET, DeliveryCharge
 
 
 def pounds(value: Decimal | float | int) -> str:
@@ -61,7 +64,8 @@ class DryRunResult:
     approved_total: Decimal
     """The goods at the prices that were approved."""
     delivery: Decimal | None
-    """The slot's delivery charge, known to Home Assistant only; None for no slot or no price."""
+    """The delivery charge that counts at today's prices (``delivery_charge``), known to Home
+    Assistant only; None for no slot or no price."""
     drift_pct: Decimal | None
     difference: Decimal | None
     reasons: tuple[str, ...]
@@ -113,10 +117,26 @@ class DryRunResult:
         )
 
 
-def would_fill_text(items: int, total: Decimal, slot_label: str | None) -> str:
-    """"Would fill 23 items, £64.20, and book Thu 10 Dec 08:00–09:00, £1.50"."""
+def low_basket_text(charge: DeliveryCharge, threshold: Decimal) -> str | None:
+    """"Delivery counts as £7.50, not £4.00, because the basket is under £50"; None when the
+    delivery charge is the slot's own price."""
+    if charge.note != LOW_BASKET or charge.counted is None or charge.listed is None:
+        return None
+    return (
+        f"Delivery counts as {pounds(charge.counted)}, not {pounds(charge.listed)}, "
+        f"because the basket is under {pounds(threshold)}"
+    )
+
+
+def would_fill_text(
+    items: int, total: Decimal, slot_label: str | None, delivery_note: str | None = None
+) -> str:
+    """"Would fill 23 items, £64.20, and book Thu 10 Dec 08:00–09:00, £1.50"; a delivery
+    charge that isn't the slot's listed price is explained after it (``low_basket_text``)."""
     text = f"Would fill {plural(items, 'item')}, {pounds(total)}"
-    return f"{text}, and book {slot_label}" if slot_label else text
+    if slot_label:
+        text = f"{text}, and book {slot_label}"
+    return f"{text}. {delivery_note}" if delivery_note else text
 
 
 @dataclass(frozen=True, slots=True)

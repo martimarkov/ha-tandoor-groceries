@@ -22,7 +22,7 @@ The basket's options, shown only when a gateway is set (``GroceriesOptions``):
 
 And the approval's (PLAN.md 5.6):
 
-- ``limit``: what goods plus the slot's delivery charge may come to, in pounds; £120 by default;
+- ``limit``: what goods plus the delivery charge may come to, in pounds; £120 by default;
 - ``low_basket_threshold`` and ``low_basket_charge``: the basket total, in pounds, under which
   delivery costs the low-basket charge (also in pounds) instead of the slot's listed price, which
   holds from the threshold up; £50 and £7.50 by default (Sainsbury's; ``basket/delivery.py``);

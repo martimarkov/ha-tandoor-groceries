@@ -267,6 +267,7 @@ def _basket(
         default_retailer=options.retailer,
         pack_choice=options.pack_choice,
         limit=options.limit,
+        delivery_rule=options.delivery_rule,
         approvers=options.approvers,
         approval_expiry=timedelta(minutes=options.approval_expiry),
         lines=lambda: [line for item in shown_items(entry) for line in item.lines],

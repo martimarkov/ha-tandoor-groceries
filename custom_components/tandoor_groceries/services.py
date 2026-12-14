@@ -31,7 +31,7 @@ Approving (C3, needs a gateway; nothing is ever put in a trolley yet):
   characters): approves the basket as the user who called it, who must be on the approvers list
   in the options. An automation or script has no user and is refused. Refused too: a basket that
   changed since (another fingerprint), that something needs a look at, that is over the spending
-  limit (goods plus the slot's delivery charge), whose slot has no price, or one already being
+  limit (goods plus the delivery charge that counts), whose slot has no price, or one already being
   approved. Otherwise the gateway is asked for a dry run (``prepare`` in mode ``dry``), which
   prices everything and writes nothing, and the status becomes ``dry_run_done``,
   ``needs_reapproval``, ``blocked`` or ``failed`` (basket/runner.py ``async_approve_as``).
