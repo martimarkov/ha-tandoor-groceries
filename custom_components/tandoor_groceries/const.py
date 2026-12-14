@@ -57,6 +57,18 @@ DEFAULT_APPROVAL_EXPIRY: Final = 30
 MIN_APPROVAL_EXPIRY: Final = 5
 MAX_APPROVAL_EXPIRY: Final = 240
 MAX_APPROVERS: Final = 4
+# The delivery charge of a basket under the shop's free-delivery threshold (the slot list shows
+# the price for a basket over it): the threshold and the charge, in pounds, and the shops this
+# applies to, by the gateway's id. Other shops' slot prices are used as listed.
+CONF_LOW_BASKET_THRESHOLD: Final = "low_basket_threshold"
+CONF_LOW_BASKET_CHARGE: Final = "low_basket_charge"
+DEFAULT_LOW_BASKET_THRESHOLD: Final = 50
+MIN_LOW_BASKET_THRESHOLD: Final = 0
+MAX_LOW_BASKET_THRESHOLD: Final = 1000
+DEFAULT_LOW_BASKET_CHARGE: Final = 7.5
+MIN_LOW_BASKET_CHARGE: Final = 0
+MAX_LOW_BASKET_CHARGE: Final = 50
+LOW_BASKET_RETAILERS: Final = frozenset({"sainsburys"})
 # The modes HA may ask for, lowest first. The gateway's GATEWAY_MAX_MODE caps them, and may
 # also be "pay", which comes later (C6).
 MODES: Final = ("dry", "trolley", "live")
