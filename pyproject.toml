@@ -1,6 +1,6 @@
 [project]
 name = "ha-tandoor-groceries"
-version = "0.3.1"
+version = "0.3.2"
 description = "Home Assistant custom integration: Tandoor's shopping list as one line per food, minus the Pantry"
 readme = "README.md"
 license = "MIT"

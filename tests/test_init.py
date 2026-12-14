@@ -14,4 +14,4 @@ async def test_manifest(hass: HomeAssistant) -> None:
     assert integration.manifest["iot_class"] == "local_polling"
     assert integration.manifest["requirements"] == []
     assert integration.version is not None
-    assert str(integration.version) == "0.3.1"
+    assert str(integration.version) == "0.3.2"
