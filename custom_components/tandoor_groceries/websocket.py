@@ -21,7 +21,10 @@ field of version 1 is still there, with the same meaning. Amounts and money are 
 pounds), times are ISO 8601, and anything unknown is null. Fields may be added; a change that
 breaks the card raises ``version``. Version 0.3.1 added ``delivery_listed``, ``delivery_note``
 and ``delivery_threshold``, and ``delivery`` became the charge that counts (it was the slot's
-price, which is the same unless ``delivery_note`` says otherwise): the version stays 2.
+price, which is the same unless ``delivery_note`` says otherwise): the version stays 2. Version
+0.3.3 added the skipped foods (``skipped``, ``counts.skipped`` and the ``skipped`` reason in
+``left_out``) and, on a line, ``doubts`` and ``shared_foods`` with the new flags
+``unlikely_match`` and ``shared_product``: the version stays 2.
 
 - ``version``: 2.
 - ``entry_id``: the config entry.
@@ -44,12 +47,17 @@ price, which is the same unless ``delivery_note`` says otherwise): the version s
 - ``total``: the basket's total. ``fingerprint``: its first 8 characters, new after any change
   to what is bought. ``built_at``: when it was built. All three null before the first build.
 - ``counts``: ``lines``; ``new`` (lines chosen by search); ``to_check`` (what needs a look: the
-  status is ``ready`` at 0); ``left_out``; ``unmatched``.
+  status is ``ready`` at 0); ``left_out`` (every need left out, the skipped ones too);
+  ``skipped`` (how many of those are skipped); ``unmatched``.
 - ``lines``: what is bought, one line per product (below).
 - ``left_out``: the shopping lines not bought, each a *need* with its ``reason``: ``ticked``
   (ticked in Tandoor), ``on_hand`` ("We have it"), ``covered`` (the Pantry holds all of it),
   ``this_week`` ("Just this week"), ``check_units`` (in units the Pantry doesn't match, to be
-  decided with ``resolve_unit_mismatch``) or ``have_enough`` (decided so).
+  decided with ``resolve_unit_mismatch``), ``have_enough`` (decided so) or ``skipped`` (the food
+  matches a pattern of the ``skip_foods`` option, such as recipe water: never searched or priced,
+  and not something to check).
+- ``skipped``: the foods left out as ``skipped``, each once, as ``{food_id, food, pattern}``:
+  the pattern of the option that matched, as written. Empty when nothing was skipped.
 - ``unmatched``: the shopping lines no product was found for, each a *need* with its
   ``reason`` (``search_failed``, ``nothing_found`` or ``none_available``), ``message`` (in
   plain words), ``query`` (what was searched) and ``flags`` (``usual_unavailable`` when the
@@ -98,8 +106,18 @@ A *line*:
 - ``needs``: one *need* for each shopping line it buys for;
 - ``product``: a *product*; ``qty``: how many packs; ``line_total``;
 - ``flags``: sorted, of ``new`` (chosen by search), ``check_quantity``, ``many_packs``,
-  ``usual_unavailable``, ``stock_unknown`` and ``sold_by_weight``. ``needs_review``: a flag
-  other than ``new`` is on it;
+  ``usual_unavailable``, ``stock_unknown``, ``sold_by_weight``, ``unlikely_match`` (the product
+  looks unlikely for one of its foods) and ``shared_product`` (two or more foods ended on it, and
+  it isn't confirmed for all of them). ``needs_review``: a flag other than ``new`` is on it;
+- ``doubts``: why ``unlikely_match`` is there, one ``{food_id, food, reason}`` for each food the
+  product looks unlikely for; empty without the flag. ``reason`` is a key, never words:
+  ``no_common_word`` (no word of the food is in the product's name), ``not_food`` (it looks like
+  something that isn't food), ``ready_meal`` (it looks like a ready meal or prepared dish) or
+  ``different_form`` (it looks like another form of the food, such as granules, flakes, cubes or
+  pickled). The card words them;
+- ``shared_foods``: the names of the foods that share the product, one for each of ``food_ids``
+  in that order, when there are two or more; else empty. ``shared_product`` says it still needs
+  a look;
 - ``source``: ``memory`` (a product used as is: remembered, or chosen on the card) or
   ``search``. ``query``: what was searched, for a line found by search; else null;
 - ``confirmed``: each of its foods has this product confirmed (``confirm_line``,
@@ -138,7 +156,7 @@ from .shopping.merge import ShoppingLine
 SUBSCRIBE = f"{DOMAIN}/basket/subscribe"
 MESSAGE_VERSION = 2
 
-_NO_COUNTS = {"lines": 0, "new": 0, "to_check": 0, "left_out": 0, "unmatched": 0}
+_NO_COUNTS = {"lines": 0, "new": 0, "to_check": 0, "left_out": 0, "skipped": 0, "unmatched": 0}
 
 type _Words = Callable[[int], str | None]
 
@@ -240,6 +258,7 @@ def basket_message(entry: TandoorConfigEntry) -> dict[str, Any]:
             "counts": dict(_NO_COUNTS),
             "lines": [],
             "left_out": [],
+            "skipped": [],
             "unmatched": [],
             **_approving(None),
         }
@@ -359,18 +378,23 @@ def _counts(proposal: Proposal) -> dict[str, int]:
         "new": counts["new_count"],
         "to_check": counts["flagged_count"],
         "left_out": counts["left_out_count"],
+        "skipped": counts["skipped_count"],
         "unmatched": counts["unmatched_count"],
     }
 
 
 def _lists(proposal: Proposal | None, words: _Words) -> dict[str, list[dict[str, Any]]]:
-    """The lines, the left-out lines and the unmatched lines."""
+    """The lines, the left-out lines, the skipped foods and the unmatched lines."""
     if proposal is None:
-        return {"lines": [], "left_out": [], "unmatched": []}
+        return {"lines": [], "left_out": [], "skipped": [], "unmatched": []}
     return {
         "lines": [_line(proposal, line, words) for line in proposal.lines],
         "left_out": [
             {**_need(item.line, words), "reason": item.reason} for item in proposal.left_out
+        ],
+        "skipped": [
+            {"food_id": food.id, "food": food.name, "pattern": pattern}
+            for food, pattern in proposal.skipped_foods()
         ],
         "unmatched": [
             {
@@ -395,6 +419,11 @@ def _line(proposal: Proposal, line: ProposalLine, words: _Words) -> dict[str, An
         "line_total": _number(line.line_total),
         "flags": _flags(line.flags),
         "needs_review": line.needs_review,
+        "doubts": [
+            {"food_id": doubt.food_id, "food": doubt.food, "reason": doubt.reason}
+            for doubt in line.doubts
+        ],
+        "shared_foods": _shared_foods(line),
         "source": line.source,
         "query": line.query,
         "confirmed": proposal.is_confirmed(line),
@@ -402,6 +431,14 @@ def _line(proposal: Proposal, line: ProposalLine, words: _Words) -> dict[str, An
         "pack_choice": line.pack_choice.value,
         "alternatives": [_alternative(other) for other in line.alternatives],
     }
+
+
+def _shared_foods(line: ProposalLine) -> list[str]:
+    """A name for each food of a line with two or more, in the order of ``food_ids``."""
+    if len(line.food_ids) < 2:
+        return []
+    names = {shopping.food.id: shopping.food.name for shopping in line.lines}
+    return [names[food_id] for food_id in line.food_ids]
 
 
 def _need(line: ShoppingLine, words: _Words) -> dict[str, Any]:

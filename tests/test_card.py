@@ -9,10 +9,12 @@ Assistant shows it working in a browser.
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import shutil
 import subprocess
 from http import HTTPStatus
+from pathlib import Path
 
 import pytest
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
@@ -25,11 +27,25 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from custom_components.tandoor_groceries import CARD_FILE
 from custom_components.tandoor_groceries import websocket
 from custom_components.tandoor_groceries.basket import runner
+from custom_components.tandoor_groceries.basket.builder import (
+    CONFIRM_FLAGS,
+    LEFT_OUT_REASONS,
+    REVIEW_FLAGS,
+)
 from custom_components.tandoor_groceries.basket.delivery import LOW_BASKET
+from custom_components.tandoor_groceries.basket.matching import Flag
 from custom_components.tandoor_groceries.basket.runner import Status
+from custom_components.tandoor_groceries.basket.similarity import DOUBT_REASONS
 from custom_components.tandoor_groceries.const import CARD_URL, DOMAIN
 
-from .test_basket import reload
+from .test_basket import press, reload, the_entry
+from .test_basket_review import (
+    data,  # noqa: F401  (a fixture)
+    gateway,  # noqa: F401  (a fixture)
+    mince_pies,  # noqa: F401  (a fixture)
+    two_minces,  # noqa: F401  (a fixture)
+    water,  # noqa: F401  (a fixture)
+)
 from .test_groceries import set_up
 
 
@@ -193,3 +209,109 @@ def test_the_card_says_when_a_small_basket_pays_the_low_basket_charge() -> None:
     assert "this._deliveryNote(basket)" in source  # in the header's spend line, and when asking
     code = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)  # the comments give an example
     assert not re.search(r"£\s*\d", code)
+
+
+# -- what the card says about skipped foods, unlikely matches and shared products (0.3.3) -----------
+
+RENDER = Path(__file__).parent / "card_render.js"
+
+
+def test_the_card_has_a_badge_for_every_flag_a_line_can_have() -> None:
+    source = CARD_FILE.read_text()
+    flags = re.search(r"const FLAGS = \{(.*?)\n  \};", source, flags=re.DOTALL)
+
+    assert flags is not None
+    for flag in Flag:
+        assert re.search(rf"\b{flag.value}: \[", flags.group(1)), flag
+
+
+def test_the_card_offers_confirm_for_exactly_the_flags_confirming_settles() -> None:
+    source = CARD_FILE.read_text()
+    confirmable = re.search(r"const CONFIRMABLE = \[(.*?)\];", source, flags=re.DOTALL)
+
+    assert confirmable is not None
+    assert set(re.findall(r'"(\w+)"', confirmable.group(1))) == {f.value for f in CONFIRM_FLAGS}
+    assert {Flag.UNLIKELY_MATCH, Flag.SHARED_PRODUCT} <= REVIEW_FLAGS & CONFIRM_FLAGS
+
+
+@pytest.mark.parametrize("reason", DOUBT_REASONS)
+def test_the_card_has_words_for_every_reason_a_product_can_be_doubted(reason: str) -> None:
+    source = CARD_FILE.read_text()
+    doubts = re.search(r"const DOUBTS = \{(.*?)\n  \};", source, flags=re.DOTALL)
+
+    assert doubts is not None
+    assert re.search(rf"\b{reason}:\s*\"[^\"]+\"", doubts.group(1)), reason
+
+
+@pytest.mark.parametrize("reason", LEFT_OUT_REASONS)
+def test_the_card_has_words_for_every_reason_a_food_is_left_out(reason: str) -> None:
+    source = CARD_FILE.read_text()
+    left_out = re.search(r"const LEFT_OUT = \{(.*?)\n  \};", source, flags=re.DOTALL)
+
+    assert left_out is not None
+    assert re.search(rf"\b{reason}:\s*\"[^\"]+\"", left_out.group(1)), reason
+
+
+@pytest.mark.parametrize(
+    "field", ["basket.skipped", "line.doubts", "line.shared_foods", "counts.skipped"]
+)
+def test_the_card_reads_the_new_fields_the_event_sends(field: str) -> None:
+    source = CARD_FILE.read_text()
+    name = field.split(".")[1]
+
+    assert field in source
+    assert f'"{name}"' in inspect.getsource(websocket)
+
+
+def rendered(tmp_path: Path, entry_event: dict) -> str:
+    """The card's body for this event, drawn by the card's own code in Node."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is not installed")
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps(entry_event))
+    result = subprocess.run(
+        [node, str(RENDER), str(CARD_FILE), str(event)],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@pytest.mark.usefixtures("water", "mince_pies", "data")
+async def test_the_card_words_a_doubt_and_lists_the_skipped_foods(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    await press(hass)
+
+    html = rendered(tmp_path, websocket.basket_message(the_entry(hass)))
+
+    assert (
+        "This product may not be what you need: it looks like a ready meal or a prepared dish."
+    ) in html
+    assert "Unlikely match" in html
+    assert "✓ Confirm" in html  # the line can be confirmed
+    # The skipped foods, each with its pattern, in a section of their own at the bottom.
+    assert '<div class="section-title">Skipped <span class="dim small">2</span></div>' in html
+    skipped = html.split('<div class="section-title">Skipped')[1]
+    assert re.findall(r"On your skip list \(([^)]+)\)", skipped) == [
+        "reserved *water", "water for *",
+    ]
+    assert "Water for the Rice" in skipped and "Reserved Potato Water" in skipped
+    assert "Coconut Water" not in skipped  # that one was searched for, and not found
+    assert "Water for the Rice" not in html.split('<div class="section-title">Skipped')[0]
+    # The header counts them apart from the rest that was left out.
+    assert "2 skipped" in html
+
+
+@pytest.mark.usefixtures("two_minces", "data")
+async def test_the_card_says_which_foods_share_a_product(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    await press(hass)
+
+    html = rendered(tmp_path, websocket.basket_message(the_entry(hass)))
+
+    assert "beef mince and beef mince both use this product." in html
+    assert "Shared product" in html
+    assert "Skipped" not in html.replace("skipped", "")  # nothing skipped: no such section

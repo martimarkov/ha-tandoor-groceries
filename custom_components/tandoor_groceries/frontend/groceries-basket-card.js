@@ -15,6 +15,11 @@
  * The header's spend line counts the delivery charge the integration counts, and says when that is
  * the low-basket charge for a small basket, not the slot's listed price.
  *
+ * A line the build doubts says why under its badges: "This product may not be what you need: ..."
+ * for a product that looks unlikely for a food (the event's "doubts", keys the card words), and
+ * "A and B both use this product" when foods share one. Confirming the line settles both. Foods on
+ * the options' skip list (recipe water) are listed under "Skipped"; they are never searched.
+ *
  * At the bottom, approvers get Approve and Cancel (the actions approve_basket and cancel_basket,
  * each after a confirm step), or the reason Approve isn't possible; above the lines, a panel says
  * what came of an approval (a dry run's answer, prices that moved, a blocked trolley). Their
@@ -54,9 +59,25 @@
     usual_unavailable: ["Usual product unavailable", "error"],
     stock_unknown: ["Stock unknown", "warning"],
     sold_by_weight: ["Sold by weight", "warning"],
+    unlikely_match: ["Unlikely match", "warning"],
+    shared_product: ["Shared product", "warning"],
   };
   /** Flags that confirming the line's product settles (builder.py CONFIRM_FLAGS). */
-  const CONFIRMABLE = ["new", "usual_unavailable", "stock_unknown"];
+  const CONFIRMABLE = [
+    "new",
+    "usual_unavailable",
+    "stock_unknown",
+    "unlikely_match",
+    "shared_product",
+  ];
+  /** Why a product looks unlikely for a food, by the event's reason (similarity.py). */
+  const DOUBTS = {
+    no_common_word: "it has no word in common with the food",
+    not_food: "it looks like something that isn't food",
+    ready_meal: "it looks like a ready meal or a prepared dish",
+    different_form:
+      "it looks like a different form of the food, such as granules, flakes, cubes or pickled",
+  };
   /** Why a food was left out, in the order they are listed. */
   const LEFT_OUT = {
     check_units: "Check units: the Pantry has it, but in other units",
@@ -65,7 +86,13 @@
     on_hand: "We have it",
     covered: "The Pantry has enough",
     ticked: "Ticked in Tandoor",
+    skipped: "On your skip list",
   };
+  /** Skipped foods are listed apart from the rest that was left out. */
+  const SKIPPED = "skipped";
+  const SKIPPED_HELP =
+    "These are never searched or priced, and Tandoor is not touched. " +
+    "Change the list in the Tandoor Groceries options.";
   /** Statuses in which an approval is running, or ended, or the basket was given up. */
   const CLOSED = ["cancelled", "expired"];
   const APPROVING = ["approved", "filling"];
@@ -127,6 +154,7 @@
     .badge { padding: 1px 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
     .badge::before { width: 6px; height: 6px; }
     .badges { display: flex; flex-wrap: wrap; gap: 4px; }
+    .why { display: grid; gap: 2px; font-size: var(--ha-font-size-s, 12px); }
     .banner {
       margin-top: 12px; padding: 8px 12px; border-radius: 8px;
       border-left: 4px solid var(--tone);
@@ -260,6 +288,31 @@
       food.needs.push(item);
     }
     return [...foods.values()];
+  }
+
+  /** Names in a sentence: "A", "A and B", "A, B and C". */
+  function namesList(names) {
+    if (names.length < 2) {
+      return names.join("");
+    }
+    return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  }
+
+  /** What is doubted about a line, in plain words: one sentence for each thing, or none. */
+  function doubtsText(line) {
+    const notes = [];
+    const merged = line.food_ids.length > 1;
+    for (const doubt of line.doubts || []) {
+      const reason = DOUBTS[doubt.reason] || "it doesn't look like the food";
+      notes.push(
+        `This product may not be what you need${merged ? ` for ${doubt.food}` : ""}: ${reason}.`,
+      );
+    }
+    const shared = line.shared_foods || [];
+    if (line.flags.includes("shared_product") && shared.length > 1) {
+      notes.push(`${namesList(shared)} ${shared.length === 2 ? "both" : "all"} use this product.`);
+    }
+    return notes;
   }
 
   function chip(text, tone, big = false) {
@@ -1124,6 +1177,7 @@
         this._lines(basket, can),
         this._unmatched(basket, can),
         this._leftOut(basket, can),
+        this._skipped(basket),
         this._footer(basket),
       ].join("");
     }
@@ -1155,8 +1209,12 @@
         if (counts.unmatched) {
           parts.push(`${counts.unmatched} not found`);
         }
-        if (counts.left_out) {
-          parts.push(`${counts.left_out} left out`);
+        const skipped = counts.skipped || 0;
+        if (counts.left_out - skipped) {
+          parts.push(`${counts.left_out - skipped} left out`);
+        }
+        if (skipped) {
+          parts.push(`${skipped} skipped`);
         }
       }
       const built = [];
@@ -1596,6 +1654,7 @@
           }</div>
           <div class="dim small">${esc(price.join(" · "))}</div>
           ${badges.length ? `<div class="badges">${badges.map(badge).join("")}</div>` : ""}
+          ${this._why(line)}
           ${foods.map((food) => this._foodRow(key, food, merged, off)).join("")}
           <div class="buttons">
             <span class="stepper" role="group" aria-label="Packs">
@@ -1622,6 +1681,15 @@
           ${open ? this._changePart(key, line, foods, off) : ""}
           ${this._error(key)}
         </div>`;
+    }
+
+    /** Under the badges: why the build doubts the product, and who shares it. */
+    _why(line) {
+      const notes = doubtsText(line);
+      if (!notes.length) {
+        return "";
+      }
+      return `<div class="why">${notes.map((note) => `<span>${esc(note)}</span>`).join("")}</div>`;
     }
 
     _foodRow(key, food, merged, off) {
@@ -1728,12 +1796,13 @@
     }
 
     _leftOut(basket, can) {
-      if (!basket.left_out.length) {
+      const left = basket.left_out.filter((item) => item.reason !== SKIPPED);
+      if (!left.length) {
         return "";
       }
       const order = Object.keys(LEFT_OUT);
       const groups = new Map();
-      for (const item of basket.left_out) {
+      for (const item of left) {
         const id = `${item.food_id}|${item.reason}`;
         if (!groups.has(id)) {
           groups.set(id, { ...item, needs: [] });
@@ -1775,6 +1844,29 @@
       return `
         <div class="section">
           <div class="section-title">Left out <span class="dim small">${items.length}</span></div>
+          ${entries.join("")}
+        </div>`;
+    }
+
+    /** Foods on the options' skip list: never searched or priced, nothing to do about them. */
+    _skipped(basket) {
+      const skipped = basket.skipped || [];
+      if (!skipped.length) {
+        return "";
+      }
+      const entries = skipped.map(
+        (item) => `
+          <div class="entry compact">
+            <div class="head"><span class="name">${esc(item.food)}</span></div>
+            <div class="dim small">${esc(LEFT_OUT.skipped)}${
+              item.pattern ? ` (${esc(item.pattern)})` : ""
+            }</div>
+          </div>`,
+      );
+      return `
+        <div class="section">
+          <div class="section-title">Skipped <span class="dim small">${skipped.length}</span></div>
+          <div class="dim small">${esc(SKIPPED_HELP)}</div>
           ${entries.join("")}
         </div>`;
     }

@@ -32,12 +32,24 @@ from .test_basket import (
     select,
     the_entry,
 )
-from .test_basket_review import COCONUT_MILK, KIDNEY_BEANS, MINCE, TOMATOES, act
+from .test_basket_review import (
+    COCONUT_MILK,
+    COCONUT_WATER,
+    KIDNEY_BEANS,
+    MINCE,
+    POTATO_WATER,
+    TOMATOES,
+    WATER_FOR_THE_RICE,
+    act,
+    mince_pies,  # noqa: F401  (a fixture)
+    two_minces,  # noqa: F401  (a fixture)
+    water,  # noqa: F401  (a fixture)
+)
 from .test_groceries import gateway_entry, set_up
 
 SUBSCRIBE = "tandoor_groceries/basket/subscribe"
 
-NO_COUNTS = {"lines": 0, "new": 0, "to_check": 0, "left_out": 0, "unmatched": 0}
+NO_COUNTS = {"lines": 0, "new": 0, "to_check": 0, "left_out": 0, "skipped": 0, "unmatched": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +103,7 @@ async def event(client: MockHAClientWebSocket) -> dict[str, Any]:
 
 def header(basket: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in basket.items()
-            if key not in ("lines", "left_out", "unmatched")}
+            if key not in ("lines", "left_out", "skipped", "unmatched")}
 
 
 NOT_APPROVING = {
@@ -130,6 +142,7 @@ def unavailable(entry_id: str) -> dict[str, Any]:
         "counts": NO_COUNTS,
         "lines": [],
         "left_out": [],
+        "skipped": [],
         "unmatched": [],
     }
 
@@ -197,7 +210,9 @@ async def test_the_first_message_is_the_whole_basket(
         "total": 5.09,
         "fingerprint": hass.states.get(TOTAL).attributes["short_fingerprint"],
         "built_at": "2026-12-08T20:00:00+00:00",
-        "counts": {"lines": 2, "new": 2, "to_check": 7, "left_out": 6, "unmatched": 4},
+        "counts": {
+            "lines": 2, "new": 2, "to_check": 7, "left_out": 6, "skipped": 0, "unmatched": 4,
+        },
         # No approvers are set in this entry's options, so nobody can approve.
         "limit": 120.0,
         "delivery": 1.5,
@@ -221,6 +236,8 @@ async def test_the_first_message_is_the_whole_basket(
         "line_total": 3.99,
         "flags": ["new"],
         "needs_review": False,
+        "doubts": [],
+        "shared_foods": [],
         "source": "search",
         "query": "beef mince",
         "confirmed": False,
@@ -257,6 +274,84 @@ async def test_the_first_message_is_the_whole_basket(
         flags=[],
     )
     assert [item["food_id"] for item in basket["unmatched"]] == [30, 14, 29, 108]
+
+
+# -- the foods skipped, and why a line needs a look (0.3.3) -----------------------------------------
+
+
+@pytest.mark.usefixtures("data", "water")
+async def test_the_message_lists_the_skipped_foods_with_the_pattern_that_matched(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await press(hass)
+
+    basket = await event(await subscribe(hass, hass_ws_client))
+
+    assert basket["skipped"] == [
+        {"food_id": POTATO_WATER, "food": "Reserved Potato Water", "pattern": "reserved *water"},
+        {"food_id": WATER_FOR_THE_RICE, "food": "Water for the Rice", "pattern": "water for *"},
+    ]
+    # The skipped needs are left out too, with their reason; they don't count as needing a look.
+    skipped = [item for item in basket["left_out"] if item["reason"] == "skipped"]
+    assert [(item["food_id"], item["food"]) for item in skipped] == [
+        (POTATO_WATER, "Reserved Potato Water"), (WATER_FOR_THE_RICE, "Water for the Rice"),
+    ]
+    assert basket["counts"]["skipped"] == 2
+    assert basket["counts"]["left_out"] == 8  # the six of the week, and these two
+    assert basket["counts"]["to_check"] == 8  # coconut water, not skipped, is one more
+    assert COCONUT_WATER not in [item["food_id"] for item in basket["skipped"]]
+
+
+@pytest.mark.usefixtures("data")
+async def test_nothing_skipped_is_an_empty_list(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await press(hass)
+
+    basket = await event(await subscribe(hass, hass_ws_client))
+
+    assert (basket["skipped"], basket["counts"]["skipped"]) == ([], 0)
+
+
+@pytest.mark.usefixtures("mince_pies", "data")
+async def test_the_message_says_why_a_product_looks_unlikely_in_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await press(hass)
+
+    client = await subscribe(hass, hass_ws_client)
+    mince = (await event(client))["lines"][0]
+
+    assert mince["flags"] == ["new", "unlikely_match"]
+    assert (mince["needs_review"], mince["shared_foods"]) == (True, [])
+    assert mince["doubts"] == [{"food_id": MINCE, "food": "beef mince", "reason": "ready_meal"}]
+
+    await act(hass, "confirm_line", food_id=MINCE)
+
+    settled = (await event(client))["lines"][0]
+    assert (settled["flags"], settled["doubts"], settled["confirmed"]) == ([], [], True)
+
+
+@pytest.mark.usefixtures("two_minces", "data")
+async def test_the_message_names_the_foods_that_share_a_product(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await press(hass)
+
+    client = await subscribe(hass, hass_ws_client)
+    shared = (await event(client))["lines"][0]
+
+    assert shared["food_ids"] == [MINCE, KIDNEY_BEANS]
+    assert shared["flags"] == ["new", "shared_product"]
+    # One name for each food, though the two of them are called the same in this week's list.
+    assert shared["shared_foods"] == ["beef mince", "beef mince"]
+    assert (shared["doubts"], shared["needs_review"]) == ([], True)
+
+    await act(hass, "confirm_line", food_id=MINCE)
+
+    settled = (await event(client))["lines"][0]
+    assert (settled["flags"], settled["needs_review"]) == ([], False)
+    assert settled["shared_foods"] == ["beef mince", "beef mince"]  # still two foods on it
 
 
 @pytest.mark.parametrize(
@@ -341,7 +436,9 @@ async def test_a_message_after_each_change(
         "shop": "Fake shop",
         "mode": "dry",
     }
-    assert (first["lines"], first["left_out"], first["unmatched"]) == ([], [], [])
+    assert (first["lines"], first["left_out"], first["skipped"], first["unmatched"]) == (
+        [], [], [], []
+    )
 
     await press(hass)
 

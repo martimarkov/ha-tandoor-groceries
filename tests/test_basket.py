@@ -141,7 +141,7 @@ async def test_build_with_the_button(
     attributes = dict(total.attributes)
     counts = (
         "retailer", "slot", "slot_id", "built_at", "line_count", "new_count", "flagged_count",
-        "left_out_count", "unmatched_count",
+        "left_out_count", "skipped_count", "unmatched_count",
     )
     assert {key: attributes[key] for key in counts} == {
         "retailer": "fake",
@@ -152,6 +152,7 @@ async def test_build_with_the_button(
         "new_count": 2,
         "flagged_count": 7,  # 3 foods in units the Pantry doesn't match, 4 not found
         "left_out_count": 6,
+        "skipped_count": 0,
         "unmatched_count": 4,
     }
     assert attributes["short_fingerprint"] == data.gateway.basket.proposal.fingerprint[:8]

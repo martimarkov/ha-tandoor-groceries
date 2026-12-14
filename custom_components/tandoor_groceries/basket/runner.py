@@ -427,12 +427,14 @@ def basket_counts(proposal: Proposal) -> dict[str, int]:
 
     ``flagged_count`` is ``Proposal.to_check``: flagged lines (NEW doesn't count), "check units"
     foods not decided yet, and foods not found. It is the count the status follows.
+    ``skipped_count`` is how many of the left-out lines (``left_out_count``) are skipped foods.
     """
     return {
         "line_count": len(proposal.lines),
         "new_count": sum(Flag.NEW in line.flags for line in proposal.lines),
         "flagged_count": proposal.to_check,
         "left_out_count": len(proposal.left_out),
+        "skipped_count": sum(item.reason == "skipped" for item in proposal.left_out),
         "unmatched_count": len(proposal.unmatched),
     }
 

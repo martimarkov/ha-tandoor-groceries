@@ -93,6 +93,7 @@ async def test_build_basket_answers_the_basket(hass: HomeAssistant, gateway: Fak
         "new_count": 2,
         "flagged_count": 7,
         "left_out_count": 6,
+        "skipped_count": 0,
         "unmatched_count": 4,
         "lines": [MINCE, TOMATOES],
         "left_out": response["left_out"],
