@@ -8,6 +8,7 @@ Assistant shows it working in a browser.
 
 from __future__ import annotations
 
+import inspect
 import re
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from custom_components.tandoor_groceries import CARD_FILE
 from custom_components.tandoor_groceries import websocket
 from custom_components.tandoor_groceries.basket import runner
+from custom_components.tandoor_groceries.basket.delivery import LOW_BASKET
 from custom_components.tandoor_groceries.basket.runner import Status
 from custom_components.tandoor_groceries.const import CARD_URL, DOMAIN
 
@@ -165,3 +167,29 @@ def test_the_card_approves_and_cancels_through_the_actions_and_asks_first() -> N
     assert '"cancel_basket"' in source
     assert "Yes, approve" in source
     assert "Approve comes with the next version" not in source
+
+
+# -- what the card says about the delivery charge (0.3.1) ------------------------------------------
+
+DELIVERY_FIELDS = ("delivery", "delivery_listed", "delivery_note", "delivery_threshold")
+
+
+@pytest.mark.parametrize("field", DELIVERY_FIELDS)
+def test_the_card_reads_the_delivery_fields_the_event_sends(field: str) -> None:
+    source = CARD_FILE.read_text()
+
+    assert f"basket.{field}" in source
+    assert f'"{field}"' in inspect.getsource(websocket)
+
+
+def test_the_card_says_when_a_small_basket_pays_the_low_basket_charge() -> None:
+    source = CARD_FILE.read_text()
+
+    # The note's key is the one the event sends, and the words use the event's numbers: no
+    # pound amount is written into the card.
+    assert f'basket.delivery_note !== "{LOW_BASKET}"' in source
+    assert "delivery (under ${threshold}; " in source
+    assert "${this._money(basket.delivery_listed)} from ${threshold})" in source
+    assert "this._deliveryNote(basket)" in source  # in the header's spend line, and when asking
+    code = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)  # the comments give an example
+    assert not re.search(r"£\s*\d", code)

@@ -12,6 +12,9 @@
  * (services.yaml) and shows their errors on the line they were for. While a build runs, or
  * while the connection to Home Assistant is down, its buttons are off.
  *
+ * The header's spend line counts the delivery charge the integration counts, and says when that is
+ * the low-basket charge for a small basket, not the slot's listed price.
+ *
  * At the bottom, approvers get Approve and Cancel (the actions approve_basket and cancel_basket,
  * each after a confirm step), or the reason Approve isn't possible; above the lines, a panel says
  * what came of an approval (a dry run's answer, prices that moved, a blocked trolley). Their
@@ -903,6 +906,7 @@
         this._formats = {
           locale,
           money: make({ style: "currency", currency: "GBP" }),
+          whole: make({ style: "currency", currency: "GBP", minimumFractionDigits: 0 }),
           number: make({ maximumFractionDigits: 2 }),
         };
       }
@@ -911,6 +915,30 @@
 
     _money(value) {
       return value == null ? "" : this._formatters().money.format(value);
+    }
+
+    /** A round amount without pence: £50, not £50.00 (the free-delivery threshold). */
+    _wholeMoney(value) {
+      return value == null ? "" : this._formatters().whole.format(value);
+    }
+
+    /**
+     * Which delivery charge counts, when it isn't the slot's own price: a small basket pays the
+     * low-basket charge ("£7.50 delivery (under £50; £4.00 from £50)"). The numbers are the
+     * event's: delivery, delivery_listed and delivery_threshold (websocket.py). Empty otherwise.
+     */
+    _deliveryNote(basket) {
+      if (basket.delivery_note !== "low_basket" || basket.delivery == null) {
+        return "";
+      }
+      if (basket.delivery_threshold == null || basket.delivery_listed == null) {
+        return `${this._money(basket.delivery)} delivery (a small basket pays more)`;
+      }
+      const threshold = this._wholeMoney(basket.delivery_threshold);
+      return (
+        `${this._money(basket.delivery)} delivery (under ${threshold}; ` +
+        `${this._money(basket.delivery_listed)} from ${threshold})`
+      );
     }
 
     /** An amount in a unit: "500 g"; the count unit isn't shown: "3", not "3 piece". */
@@ -1173,9 +1201,11 @@
           `${this._money(basket.spend)} in all`
         : `${this._money(basket.spend)} of your ${this._money(basket.limit)} limit`;
       const share = basket.limit > 0 ? Math.min(100, (basket.spend / basket.limit) * 100) : 100;
+      const note = this._deliveryNote(basket);
       return `
         <div class="spend small ${over ? "over" : "dim"}">${esc(text)}
           <span class="dim">(${esc(detail.join(" + "))})</span></div>
+        ${note ? `<div class="dim small delivery-note">${esc(note)}</div>` : ""}
         <div class="meter tone-${over ? "error" : "primary"}" role="meter"
           aria-label="Spend against the limit" aria-valuemin="0" aria-valuemax="${basket.limit}"
           aria-valuenow="${basket.spend}"><span style="width: ${share.toFixed(1)}%"></span></div>`;
@@ -1475,11 +1505,13 @@
       if (basket.delivery != null) {
         detail.push(`goods ${this._money(basket.total)} and delivery ${this._money(basket.delivery)}`);
       }
+      const note = this._deliveryNote(basket);
       return `
         <div class="confirm" role="group" aria-label="Approve the basket?">
           <div class="name">Approve this basket?</div>
           <div>${esc(basket.shop || basket.retailer || "")}${slot ? ` · ${esc(slot)}` : ""}:
             ${esc(detail.join(", "))}, basket ${esc(basket.fingerprint)}.</div>
+          ${note ? `<div class="dim small">${esc(sentence(note))}</div>` : ""}
           <div class="dim small">Approving runs a dry run: today's prices and stock are checked
             against what you approve, and nothing is bought or put in a trolley. If a price has
             moved a lot, or a product is gone, you will be asked to approve again.</div>

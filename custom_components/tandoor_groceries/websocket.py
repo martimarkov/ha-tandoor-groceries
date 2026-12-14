@@ -19,7 +19,9 @@ sent until it is set up again.
 **The event**, version 2. C3 added the approval states and the fields under "Approving"; every
 field of version 1 is still there, with the same meaning. Amounts and money are numbers (money in
 pounds), times are ISO 8601, and anything unknown is null. Fields may be added; a change that
-breaks the card raises ``version``.
+breaks the card raises ``version``. Version 0.3.1 added ``delivery_listed``, ``delivery_note``
+and ``delivery_threshold``, and ``delivery`` became the charge that counts (it was the slot's
+price, which is the same unless ``delivery_note`` says otherwise): the version stays 2.
 
 - ``version``: 2.
 - ``entry_id``: the config entry.
@@ -55,8 +57,14 @@ breaks the card raises ``version``.
 
 **Approving** (version 2). Money is in pounds.
 
-- ``limit``: the spending limit from the options. ``delivery``: the basket's slot price, null
-  for no slot or a slot without a price. ``spend``: the goods plus the delivery charge, null
+- ``limit``: the spending limit from the options. ``delivery``: the delivery charge that counts
+  against it, null for no slot or a slot without a price. It is the slot's own price, except at
+  Sainsbury's for a basket under the free-delivery threshold (``low_basket_threshold``), where
+  it is the low-basket charge (``low_basket_charge``) when that is higher. ``delivery_listed``:
+  the slot's own price from the slot list (what a basket at the threshold or over pays), null
+  when ``delivery`` is. ``delivery_note``: ``low_basket`` when ``delivery`` is the low-basket
+  charge, not ``delivery_listed``; else null. ``delivery_threshold``: the threshold in pounds
+  that note is about, null without the note. ``spend``: the goods plus ``delivery``, null
   without a basket. ``over_by``: how far ``spend`` is over ``limit``, 0 when it isn't, null
   without a basket.
 - ``can_approve``: Approve would be accepted now, from anyone on the approvers list. When false,
@@ -71,7 +79,8 @@ breaks the card raises ``version``.
   ``cancelled`` or ``expired``, until the next build.
 - ``result``: null until a dry run answered; else the dry run's answer: ``summary`` ("Would fill
   23 items, £64.20, and book ..."), ``items`` and ``lines`` it would fill, ``total`` (the goods at
-  today's prices), ``approved_total``, ``delivery``, ``spend`` (``total`` plus ``delivery``),
+  today's prices), ``approved_total``, ``delivery`` (the charge that counts at today's goods
+  total), ``spend`` (``total`` plus ``delivery``),
   ``difference`` and ``drift_pct`` (from the approved total), ``reasons`` (``drift`` over 10%,
   ``missing``, ``price_unknown``, ``over_limit``), ``moved`` (lines that moved over 25%) and
   ``missing`` (lines that can't be bought now), the lists as the gateway gives them.
@@ -266,6 +275,9 @@ def _approving(runner: BasketRunner | None) -> dict[str, Any]:
         return {
             "limit": None,
             "delivery": None,
+            "delivery_listed": None,
+            "delivery_note": None,
+            "delivery_threshold": None,
             "spend": None,
             "over_by": None,
             "can_approve": False,
@@ -280,7 +292,12 @@ def _approving(runner: BasketRunner | None) -> dict[str, Any]:
     result = approval.result if approval is not None else None
     return {
         "limit": _number(runner.limit),
-        "delivery": _number(proposal.slot_price) if proposal is not None else None,
+        "delivery": _number(proposal.delivery) if proposal is not None else None,
+        "delivery_listed": _number(proposal.slot_price) if proposal is not None else None,
+        "delivery_note": proposal.delivery_note if proposal is not None else None,
+        "delivery_threshold": _number(runner.delivery_rule.threshold)
+        if proposal is not None and proposal.delivery_note is not None
+        else None,
         "spend": _number(proposal.spend) if proposal is not None else None,
         "over_by": _number(max(proposal.spend - runner.limit, Decimal(0)))
         if proposal is not None

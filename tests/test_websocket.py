@@ -19,9 +19,19 @@ from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerato
 from custom_components.tandoor_groceries.const import DOMAIN
 from custom_components.tandoor_groceries.coordinator import TandoorData
 
+from . import fake_gateway
 from .fake_gateway import FakeGateway
 from .fake_tandoor import FakeTandoor
-from .test_basket import SLOT, THURSDAY, TOTAL, press, reload, select, the_entry
+from .test_basket import (
+    FOUND_OR_COVERED,
+    SLOT,
+    THURSDAY,
+    TOTAL,
+    press,
+    reload,
+    select,
+    the_entry,
+)
 from .test_basket_review import COCONUT_MILK, KIDNEY_BEANS, MINCE, TOMATOES, act
 from .test_groceries import gateway_entry, set_up
 
@@ -87,6 +97,9 @@ def header(basket: dict[str, Any]) -> dict[str, Any]:
 NOT_APPROVING = {
     "limit": None,
     "delivery": None,
+    "delivery_listed": None,
+    "delivery_note": None,
+    "delivery_threshold": None,
     "spend": None,
     "over_by": None,
     "can_approve": False,
@@ -188,6 +201,9 @@ async def test_the_first_message_is_the_whole_basket(
         # No approvers are set in this entry's options, so nobody can approve.
         "limit": 120.0,
         "delivery": 1.5,
+        "delivery_listed": 1.5,
+        "delivery_note": None,
+        "delivery_threshold": None,
         "spend": 6.59,
         "over_by": 0.0,
         "can_approve": False,
@@ -241,6 +257,67 @@ async def test_the_first_message_is_the_whole_basket(
         flags=[],
     )
     assert [item["food_id"] for item in basket["unmatched"]] == [30, 14, 29, 108]
+
+
+@pytest.mark.parametrize(
+    ("price", "delivery", "note", "threshold", "over_by", "reason"),
+    [
+        # Under £50 at Sainsbury's: £7.50 counts, not the slot's £4.00 (£12.59 against £12).
+        (4.0, 7.5, "low_basket", 50.0, 0.59, "over_limit"),
+        # A slot that lists more than the low-basket charge keeps its price: no note.
+        (9.0, 9.0, None, None, 2.09, "over_limit"),
+    ],
+)
+async def test_the_message_says_which_delivery_charge_counts(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: Any,
+    tandoor: FakeTandoor,
+    gateway: FakeGateway,
+    config_entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    price: float,
+    delivery: float,
+    note: str | None,
+    threshold: float | None,
+    over_by: float,
+    reason: str,
+) -> None:
+    tandoor.shopping[:] = [e for e in tandoor.shopping if e["food"]["name"] in FOUND_OR_COVERED]
+    options = {
+        "retailer": "sainsburys",
+        "limit": 12,
+        "approvers": [{"user_id": hass_admin_user.id, "notify": None}],
+    }
+    await set_up(hass, gateway_entry(config_entry, options))
+    monkeypatch.setitem(fake_gateway.SLOTS[0], "price", price)
+    await press(hass)
+    await select(hass, SLOT, f"Thu 10 Dec 08:00–09:00, £{price:.2f}")
+    await press(hass)
+
+    basket = await event(await subscribe(hass, hass_ws_client))
+
+    assert basket["version"] == 2
+    assert (basket["status"], basket["retailer"], basket["total"]) == ("ready", "sainsburys", 5.09)
+    assert (
+        basket["delivery"], basket["delivery_listed"], basket["delivery_note"],
+        basket["delivery_threshold"],
+    ) == (delivery, price, note, threshold)
+    assert (basket["spend"], basket["over_by"]) == (round(5.09 + delivery, 2), over_by)
+    assert (basket["can_approve"], basket["approve_reason"]) == (False, reason)
+
+
+async def test_the_message_has_no_delivery_charge_without_a_slot(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, data: TandoorData
+) -> None:
+    await press(hass)
+
+    basket = await event(await subscribe(hass, hass_ws_client))
+
+    assert (basket["slot_id"], basket["delivery"], basket["delivery_listed"]) == (None, None, None)
+    assert (basket["delivery_note"], basket["delivery_threshold"], basket["spend"]) == (
+        None, None, 5.09,
+    )
 
 
 # -- updates ------------------------------------------------------------------------------------
