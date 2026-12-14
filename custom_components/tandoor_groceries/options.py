@@ -23,6 +23,9 @@ The basket's options, shown only when a gateway is set (``GroceriesOptions``):
 And the approval's (PLAN.md 5.6):
 
 - ``limit``: what goods plus the slot's delivery charge may come to, in pounds; £120 by default;
+- ``low_basket_threshold`` and ``low_basket_charge``: the basket total, in pounds, under which
+  delivery costs the low-basket charge (also in pounds) instead of the slot's listed price, which
+  holds from the threshold up; £50 and £7.50 by default (Sainsbury's; ``basket/delivery.py``);
 - ``approvers``: the Home Assistant users who may approve or cancel a basket, each ``{user_id,
   notify}`` with the name of their phone's notify service (``mobile_app_...``, without the
   ``notify.``) or None; nobody by default, so nobody can approve until the options name them;
@@ -38,6 +41,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .basket.delivery import DeliveryRule
 from .basket.matching import PackChoice
 from .const import (
     CONF_APPROVAL_EXPIRY,
@@ -46,6 +50,8 @@ from .const import (
     CONF_COUNTED_LOCATIONS,
     CONF_DEFAULT_LOCATION,
     CONF_LIMIT,
+    CONF_LOW_BASKET_CHARGE,
+    CONF_LOW_BASKET_THRESHOLD,
     CONF_MODE,
     CONF_NOTIFY,
     CONF_PACK_CHOICE,
@@ -54,13 +60,19 @@ from .const import (
     COUNT_UNIT,
     DEFAULT_APPROVAL_EXPIRY,
     DEFAULT_LIMIT,
+    DEFAULT_LOW_BASKET_CHARGE,
+    DEFAULT_LOW_BASKET_THRESHOLD,
     FAKE_RETAILER,
     GATEWAY_MODES,
     MAX_APPROVAL_EXPIRY,
     MAX_APPROVERS,
     MAX_LIMIT,
+    MAX_LOW_BASKET_CHARGE,
+    MAX_LOW_BASKET_THRESHOLD,
     MIN_APPROVAL_EXPIRY,
     MIN_LIMIT,
+    MIN_LOW_BASKET_CHARGE,
+    MIN_LOW_BASKET_THRESHOLD,
     MODES,
 )
 
@@ -128,12 +140,35 @@ def _approvers(value: Any) -> tuple[Approver, ...]:
     return tuple(found.values())[:MAX_APPROVERS]
 
 
-def _limit(value: Any) -> Decimal:
+def _amount(value: Any, default: Decimal, low: Decimal, high: Decimal) -> Decimal:
+    """Pounds to the penny, from ``low`` to ``high``; anything else reads as ``default``."""
     try:
-        limit = Decimal(str(value)).quantize(Decimal("0.01"))
+        amount = Decimal(str(value)).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
-        return Decimal(DEFAULT_LIMIT)
-    return limit if MIN_LIMIT <= limit <= MAX_LIMIT else Decimal(DEFAULT_LIMIT)
+        return default
+    return amount if amount.is_finite() and low <= amount <= high else default
+
+
+def _limit(value: Any) -> Decimal:
+    return _amount(value, Decimal(DEFAULT_LIMIT), Decimal(MIN_LIMIT), Decimal(MAX_LIMIT))
+
+
+def _low_basket_threshold(value: Any) -> Decimal:
+    return _amount(
+        value,
+        Decimal(DEFAULT_LOW_BASKET_THRESHOLD),
+        Decimal(MIN_LOW_BASKET_THRESHOLD),
+        Decimal(MAX_LOW_BASKET_THRESHOLD),
+    )
+
+
+def _low_basket_charge(value: Any) -> Decimal:
+    return _amount(
+        value,
+        Decimal(str(DEFAULT_LOW_BASKET_CHARGE)),
+        Decimal(MIN_LOW_BASKET_CHARGE),
+        Decimal(MAX_LOW_BASKET_CHARGE),
+    )
 
 
 def _expiry(value: Any) -> int:
@@ -156,6 +191,15 @@ class GroceriesOptions:
     approvers: tuple[Approver, ...] = ()
     approval_expiry: int = DEFAULT_APPROVAL_EXPIRY
     """Minutes an approval stays valid, from the Approve tap."""
+    low_basket_threshold: Decimal = Decimal(DEFAULT_LOW_BASKET_THRESHOLD)
+    """Pounds: a basket under this pays the low-basket charge for delivery (Sainsbury's)."""
+    low_basket_charge: Decimal = Decimal(str(DEFAULT_LOW_BASKET_CHARGE))
+    """Pounds: delivery for a basket under the threshold, when the slot's price is lower."""
+
+    @property
+    def delivery_rule(self) -> DeliveryRule:
+        """The two low-basket numbers, as the delivery charge is worked out with them."""
+        return DeliveryRule(self.low_basket_threshold, self.low_basket_charge)
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any]) -> GroceriesOptions:
@@ -173,6 +217,8 @@ class GroceriesOptions:
             limit=_limit(options.get(CONF_LIMIT, DEFAULT_LIMIT)),
             approvers=_approvers(options.get(CONF_APPROVERS)),
             approval_expiry=_expiry(options.get(CONF_APPROVAL_EXPIRY)),
+            low_basket_threshold=_low_basket_threshold(options.get(CONF_LOW_BASKET_THRESHOLD)),
+            low_basket_charge=_low_basket_charge(options.get(CONF_LOW_BASKET_CHARGE)),
         )
 
     def as_options(self) -> dict[str, Any]:
@@ -184,4 +230,6 @@ class GroceriesOptions:
             CONF_LIMIT: float(self.limit),
             CONF_APPROVERS: [approver.as_dict() for approver in self.approvers],
             CONF_APPROVAL_EXPIRY: self.approval_expiry,
+            CONF_LOW_BASKET_THRESHOLD: float(self.low_basket_threshold),
+            CONF_LOW_BASKET_CHARGE: float(self.low_basket_charge),
         }

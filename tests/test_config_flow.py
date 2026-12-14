@@ -499,6 +499,8 @@ ALL_OPTIONS = {
     "retailer",
     "pack_choice",
     "limit",
+    "low_basket_threshold",
+    "low_basket_charge",
     "approvers",
     "approval_expiry",
 }
@@ -509,6 +511,8 @@ BASKET_DEFAULTS = {
     "retailer": "fake",
     "pack_choice": "cheapest",
     "limit": 120.0,
+    "low_basket_threshold": 50.0,
+    "low_basket_charge": 7.5,
     "approvers": [],
     "approval_expiry": 30,
 }

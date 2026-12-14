@@ -38,8 +38,9 @@ the entry to be running.
 
 With a gateway set, the options also hold the basket's mode, shop and pack choice
 (options.py ``GroceriesOptions``), and what approving it needs (PLAN.md 5.6): the spending
-limit, how many minutes an approval stays valid, and the Home Assistant users who may approve
-(up to ``MAX_APPROVERS``). Choosing approvers opens a second form, a notify service for each
+limit, what delivery costs under the free-delivery threshold (``low_basket_threshold`` and
+``low_basket_charge``), how many minutes an approval stays valid, and the Home Assistant users
+who may approve (up to ``MAX_APPROVERS``). Choosing approvers opens a second form, a notify service for each
 (``mobile_app_...``, picked from the ones Home Assistant has or typed in; it may be left
 empty for an approver who has no phone). Saving with nobody chosen clears the approvers.
 The basket's other options are the mode, shop and pack choice. The shops are the ones the gateway's health answer lists as
@@ -90,6 +91,8 @@ from .const import (
     CONF_GATEWAY_TOKEN,
     CONF_GATEWAY_URL,
     CONF_LIMIT,
+    CONF_LOW_BASKET_CHARGE,
+    CONF_LOW_BASKET_THRESHOLD,
     CONF_MODE,
     CONF_NOTIFY,
     CONF_PACK_CHOICE,
@@ -106,9 +109,13 @@ from .const import (
     MAX_APPROVAL_EXPIRY,
     MAX_APPROVERS,
     MAX_LIMIT,
+    MAX_LOW_BASKET_CHARGE,
+    MAX_LOW_BASKET_THRESHOLD,
     MAX_SCAN_INTERVAL,
     MIN_APPROVAL_EXPIRY,
     MIN_LIMIT,
+    MIN_LOW_BASKET_CHARGE,
+    MIN_LOW_BASKET_THRESHOLD,
     MIN_SCAN_INTERVAL,
     MODES,
     REAUTH_GATEWAY,
@@ -539,6 +546,28 @@ def _groceries_schema(
             NumberSelectorConfig(
                 min=MIN_LIMIT,
                 max=MAX_LIMIT,
+                step=0.01,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="£",
+            )
+        ),
+        probatio.Required(
+            CONF_LOW_BASKET_THRESHOLD, default=float(current.low_basket_threshold)
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_LOW_BASKET_THRESHOLD,
+                max=MAX_LOW_BASKET_THRESHOLD,
+                step=0.01,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="£",
+            )
+        ),
+        probatio.Required(
+            CONF_LOW_BASKET_CHARGE, default=float(current.low_basket_charge)
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_LOW_BASKET_CHARGE,
+                max=MAX_LOW_BASKET_CHARGE,
                 step=0.01,
                 mode=NumberSelectorMode.BOX,
                 unit_of_measurement="£",

@@ -13,7 +13,7 @@ import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_API_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
@@ -379,6 +379,8 @@ async def test_options_with_a_gateway_offer_the_basket(
         "retailer": "fake",
         "pack_choice": "cheapest",
         "limit": 120.0,
+        "low_basket_threshold": 50.0,
+        "low_basket_charge": 7.5,
         "approval_expiry": 30,
     }
     assert field(result, "mode")[1].config["options"] == ["dry", "trolley", "live"]
@@ -408,9 +410,47 @@ async def test_options_with_a_gateway_offer_the_basket(
         "retailer": "sainsburys",
         "pack_choice": "least_left_over",
         "limit": 120.0,
+        "low_basket_threshold": 50.0,
+        "low_basket_charge": 7.5,
         "approvers": [],
         "approval_expiry": 30,
     }
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_save_the_low_basket_delivery_numbers(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+    for name, low, high in (
+        ("low_basket_threshold", 0, 1000),
+        ("low_basket_charge", 0, 50),
+    ):
+        config = field(result, name)[1].config
+        assert (config["min"], config["max"], config["step"]) == (low, high, 0.01)
+        assert config["unit_of_measurement"] == "£"
+    # A number outside its range is refused by the form, as the limit is.
+    for bad in (
+        {"low_basket_threshold": -1},
+        {"low_basket_threshold": 1000.01},
+        {"low_basket_charge": 50.01},
+        {"low_basket_charge": -0.5},
+    ):
+        with pytest.raises(InvalidData):
+            await hass.config_entries.options.async_configure(
+                result["flow_id"], PANTRY_INPUT | bad
+            )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        PANTRY_INPUT | {"low_basket_threshold": 40, "low_basket_charge": 6.25},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["low_basket_threshold"] == 40.0
+    assert entry.options["low_basket_charge"] == 6.25
 
 
 @pytest.mark.usefixtures("tandoor", "gateway")
@@ -505,6 +545,8 @@ async def test_options_without_a_gateway_hide_the_basket_and_keep_it(
         "retailer": "tesco",
         "pack_choice": "least_left_over",
         "limit": 80.0,
+        "low_basket_threshold": 40.0,
+        "low_basket_charge": 6.0,
         "approvers": [{"user_id": "user-a", "notify": "mobile_app_phone_a"}],
         "approval_expiry": 15,
     }
