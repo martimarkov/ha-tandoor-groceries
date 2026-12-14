@@ -122,6 +122,10 @@ class Flag(StrEnum):
     """The remembered product is gone, out of stock or has no price; this one was searched."""
     SOLD_BY_WEIGHT = "sold_by_weight"
     """Loose produce priced per kg: what one of it buys isn't known yet (PLAN.md 4.11)."""
+    UNLIKELY_MATCH = "unlikely_match"
+    """The search chose a product that doesn't look like one of its foods (similarity.py)."""
+    SHARED_PRODUCT = "shared_product"
+    """Two or more foods ended on this one product, and it isn't confirmed for all of them."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -614,7 +614,7 @@ async def test_merged_lines_with_a_fixed_rule_add_up(
     (eggs,) = proposal.lines
     assert (eggs.product_uid, eggs.qty, eggs.source) == ("fake-eggs-6", 3, "search")
     assert eggs.food_ids == (EGGS.id, FREE_RANGE_EGGS.id)
-    assert eggs.flags == {Flag.NEW}
+    assert eggs.flags == {Flag.NEW, Flag.SHARED_PRODUCT}  # two foods, and not confirmed for both
 
 
 # -- changing a basket (the card's actions, runner.py) ------------------------------------------
@@ -714,7 +714,8 @@ async def test_a_number_of_packs_set_on_the_card(gateway: FakeGateway, gw: Gatew
     assert three.quantity_set(three.lines[0]) and not three.quantity_set(three.lines[1])
     assert three.total == proposal.total + 2 * bag.unit_price
     assert three.fingerprint != proposal.fingerprint
-    assert not three.needs_review
+    # What is left to look at is the mince line, which two foods share.
+    assert [x.flags for x in three.lines if x.needs_review] == [{Flag.NEW, Flag.SHARED_PRODUCT}]
 
     # It holds for the line's product and foods: a merged line that loses one is counted again.
     four = proposal.changed(decisions=Decisions(quantities={mince.key: 4}))

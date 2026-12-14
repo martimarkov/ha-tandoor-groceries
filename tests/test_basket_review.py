@@ -22,6 +22,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.tandoor_groceries.basket.builder import ProposalLine
 from custom_components.tandoor_groceries.basket.matching import Flag
 from custom_components.tandoor_groceries.basket.memory import ProductMemory
 from custom_components.tandoor_groceries.basket.runner import BasketRunner
@@ -496,6 +497,130 @@ async def test_a_changed_skip_list_applies_from_the_next_build(
     assert WATER_FOR_THE_RICE not in left_out(hass)
     assert WATER_FOR_THE_RICE in unmatched(hass)
     assert basket(hass).proposal.skip == ()
+
+
+# -- a product that looks wrong, and a product two foods share (PLAN.md 4.22) ---------------------
+
+
+@pytest.fixture
+def mince_pies(gateway: FakeGateway) -> None:
+    """The fake shop sells its mince as pies: the search for beef mince finds a ready meal."""
+    for uid in ("fake-mince-500g", "fake-mince-750g"):
+        gateway.products[uid]["name"] = gateway.products[uid]["name"].replace("Mince", "Mince Pie")
+
+
+def mince_line(hass: HomeAssistant) -> ProposalLine:
+    return next(x for x in basket(hass).proposal.lines if MINCE in x.food_ids)
+
+
+@pytest.mark.usefixtures("mince_pies", "data")
+async def test_a_product_that_looks_wrong_holds_the_basket_until_the_line_is_confirmed(
+    hass: HomeAssistant,
+) -> None:
+    await press(hass)
+
+    pie = mince_line(hass)
+    assert pie.product.name == "Fake Beef Mince Pie 5% Fat 500g"
+    assert pie.flags == {Flag.NEW, Flag.UNLIKELY_MATCH}
+    assert [(d.food_id, d.reason) for d in pie.doubts] == [(MINCE, "ready_meal")]
+    assert to_check(hass) == ("review", 8)  # the 7 of the recorded week, and this line
+
+    await act(hass, "confirm_line", food_id=MINCE)
+
+    assert (mince_line(hass).flags, mince_line(hass).doubts) == (frozenset(), ())
+    assert to_check(hass) == ("review", 7)
+    assert memory(hass).get("fake", MINCE).confirmed
+    await press(hass)  # remembered and confirmed: not doubted again
+    assert mince_line(hass).flags == frozenset()
+    assert to_check(hass) == ("review", 7)
+
+
+@pytest.mark.usefixtures("mince_pies", "data")
+async def test_choosing_another_product_or_search_words_settles_an_unlikely_match(
+    hass: HomeAssistant,
+) -> None:
+    await press(hass)
+
+    await act(hass, "choose_product", food_id=MINCE, product_uid="fake-mince-750g")
+
+    assert mince_line(hass).product_uid == "fake-mince-750g"
+    assert (mince_line(hass).flags, mince_line(hass).doubts) == (frozenset(), ())
+    assert to_check(hass) == ("review", 7)
+
+    await act(hass, "forget_product", food_id=MINCE)  # searched again: doubted again
+    assert mince_line(hass).flags == {Flag.NEW, Flag.UNLIKELY_MATCH}
+    assert to_check(hass) == ("review", 8)
+
+    await act(hass, "set_search_words", food_id=MINCE, words="beef mince")
+
+    # The same products are found, but the food now has words of its own.
+    assert mince_line(hass).flags == {Flag.NEW}
+    assert to_check(hass) == ("review", 7)
+    await press(hass)
+    assert mince_line(hass).flags == {Flag.NEW}
+
+
+@pytest.mark.usefixtures("mince_pies", "data")
+async def test_leaving_out_an_unlikely_match_this_week_clears_it(hass: HomeAssistant) -> None:
+    await press(hass)
+
+    await act(hass, "drop_line", food_id=MINCE)
+
+    assert left_out(hass)[MINCE] == "this_week"
+    assert to_check(hass) == ("review", 7)
+
+
+@pytest.mark.usefixtures("mince_pies", "data")
+async def test_an_unlikely_match_and_its_reason_survive_a_restart(hass: HomeAssistant) -> None:
+    await press(hass)
+
+    await reload(hass)
+
+    assert mince_line(hass).flags == {Flag.NEW, Flag.UNLIKELY_MATCH}
+    assert [(d.food_id, d.food, d.reason) for d in mince_line(hass).doubts] == [
+        (MINCE, "beef mince", "ready_meal")
+    ]
+    assert to_check(hass) == ("review", 8)
+    await act(hass, "confirm_line", food_id=MINCE)  # the saved basket can still be changed
+    assert to_check(hass) == ("review", 7)
+
+
+@pytest.mark.usefixtures("two_minces", "data")
+async def test_two_foods_on_one_product_hold_the_basket_until_the_line_is_confirmed(
+    hass: HomeAssistant,
+) -> None:
+    await press(hass)
+
+    shared = mince_line(hass)
+    assert shared.food_ids == (MINCE, KIDNEY_BEANS)
+    assert shared.flags == {Flag.NEW, Flag.SHARED_PRODUCT}
+    assert shared.doubts == ()  # both are "beef mince" to the shop
+    assert to_check(hass) == ("review", 7)
+
+    await act(hass, "confirm_line", food_id=KIDNEY_BEANS)
+
+    assert mince_line(hass).flags == frozenset()
+    assert to_check(hass) == ("review", 6)  # kidney beans are no longer one of the foods not found
+    await press(hass)  # both foods now have it remembered, confirmed: shared, but settled
+    assert mince_line(hass).food_ids == (MINCE, KIDNEY_BEANS)
+    assert mince_line(hass).flags == frozenset()
+    assert to_check(hass) == ("review", 6)
+
+
+@pytest.mark.usefixtures("two_minces", "data")
+async def test_forgetting_one_of_two_foods_on_a_product_flags_the_line_again(
+    hass: HomeAssistant,
+) -> None:
+    await press(hass)
+    await act(hass, "confirm_line", food_id=MINCE)
+    await press(hass)
+    assert mince_line(hass).flags == frozenset()
+
+    await act(hass, "forget_product", food_id=KIDNEY_BEANS)
+
+    # One food has its product confirmed; the other found the same product by search.
+    assert mince_line(hass).flags == {Flag.NEW, Flag.SHARED_PRODUCT}
+    assert to_check(hass) == ("review", 7)
 
 
 @pytest.mark.usefixtures("data")

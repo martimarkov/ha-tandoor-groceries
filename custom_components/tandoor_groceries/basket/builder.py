@@ -20,7 +20,8 @@ everything else.
   the gateway's error is raised.
 - **The pack choice** ("cheapest" or "least left over", matching.py) is the food's own, saved
   in the memory, else the basket's ``pack_choice``.
-- **Two foods on one product** become one line. When all their needs are in the same kind of
+- **Two foods on one product** become one line (and, until confirmed, are flagged
+  ``shared_product``). When all their needs are in the same kind of
   unit and the packs can be counted, the packs are counted again for the combined need;
   otherwise their quantities are added. The first food's pack choice is the line's.
 
@@ -33,6 +34,15 @@ free-delivery threshold the low-basket charge). When that charge is not the list
 the fingerprint too, so approving or a notification made under other options is refused; for every
 other basket the fingerprint is what it was before the rule.
 ``Proposal.prepare_body`` gives the exact /v1/prepare body.
+
+**Doubting a match.** A product a search chose is held against its food's name by
+``similarity.match_doubts``; a line it looks wrong for is flagged ``unlikely_match`` and each
+food's reason is kept on the line (``ProposalLine.doubts``). A line with several foods is
+checked once for each food, and flagged ``shared_product`` as well, until all its foods have the
+product confirmed. Neither flag is raised for a product that was remembered or chosen on the
+card (the user already decided), for a food the user gave search words (or that has a remembered
+search hint), or for a line confirmed on the card in this basket. Both need a look before
+approval, like the other review flags, and confirming the line settles them.
 
 **Changing a basket** (the card's actions, runner.py). A proposal keeps what it was built from:
 the shopping lines, each food's ``Sourcing`` (its remembered product as looked up, or the
@@ -47,8 +57,8 @@ lines, the totals, the flags and the fingerprint all follow. The decisions:
 - a line's number of packs, for this basket only. It settles "check quantity", "many packs"
   and "sold by weight", and holds for the line's product and foods: it lapses when either
   changes;
-- a line's product confirmed. It settles "new", "usual product unavailable" and "stock
-  unknown".
+- a line's product confirmed. It settles "new", "usual product unavailable", "stock
+  unknown", "unlikely match" and "shared product".
 
 **A line with several foods.** The actions name a food. Confirming a line and setting its
 packs act on the whole line holding the food. The others change that food only (choosing its
@@ -97,6 +107,7 @@ from .matching import (
     rank,
 )
 from .memory import Remembered
+from .similarity import DOUBT_REASONS, DoubtReason, match_doubts
 from .skip import is_skipped, skip_pattern
 
 SEARCH_CANDIDATES = 5
@@ -108,6 +119,8 @@ REVIEW_FLAGS = frozenset(
         Flag.USUAL_UNAVAILABLE,
         Flag.STOCK_UNKNOWN,
         Flag.SOLD_BY_WEIGHT,
+        Flag.UNLIKELY_MATCH,
+        Flag.SHARED_PRODUCT,
     }
 )
 """The flags that need a look before approval. NEW doesn't: approving confirms new products."""
@@ -115,7 +128,15 @@ REVIEW_FLAGS = frozenset(
 QUANTITY_FLAGS = frozenset({Flag.CHECK_QUANTITY, Flag.MANY_PACKS, Flag.SOLD_BY_WEIGHT})
 """What a number of packs set on the card settles."""
 
-CONFIRM_FLAGS = frozenset({Flag.NEW, Flag.USUAL_UNAVAILABLE, Flag.STOCK_UNKNOWN})
+CONFIRM_FLAGS = frozenset(
+    {
+        Flag.NEW,
+        Flag.USUAL_UNAVAILABLE,
+        Flag.STOCK_UNKNOWN,
+        Flag.UNLIKELY_MATCH,
+        Flag.SHARED_PRODUCT,
+    }
+)
 """What confirming a line's product on the card settles."""
 
 NO_NAME = "There is no name to search for"
@@ -172,6 +193,26 @@ class Unmatched:
 
 
 @dataclass(frozen=True, slots=True)
+class Doubt:
+    """Why one food of a line looks unlikely to want the line's product (``match_doubts``)."""
+
+    food_id: int
+    food: str
+    reason: DoubtReason
+
+    def as_dict(self) -> dict[str, Any]:
+        """The doubt as JSON."""
+        return {"food_id": self.food_id, "food": self.food, "reason": self.reason}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Doubt:
+        """Read a doubt saved by ``as_dict``."""
+        if data["reason"] not in DOUBT_REASONS:
+            raise ValueError(f"Unknown reason {data['reason']!r}")
+        return cls(int(data["food_id"]), str(data["food"]), data["reason"])
+
+
+@dataclass(frozen=True, slots=True)
 class ProposalLine:
     """One product in the basket, for one or more foods."""
 
@@ -190,6 +231,8 @@ class ProposalLine:
     """What was searched, for lines found by search."""
     pack_choice: PackChoice = PackChoice.CHEAPEST
     """How the product was chosen: the first food's own pack choice, else the basket's."""
+    doubts: tuple[Doubt, ...] = ()
+    """The foods the product looks unlikely for, and why (with ``UNLIKELY_MATCH`` in ``flags``)."""
 
     @property
     def product_uid(self) -> str:
@@ -232,6 +275,7 @@ class ProposalLine:
             "flags": sorted(self.flags),
             "query": self.query,
             "pack_choice": self.pack_choice.value,
+            "doubts": [doubt.as_dict() for doubt in self.doubts],
         }
 
     @classmethod
@@ -249,6 +293,7 @@ class ProposalLine:
             flags=frozenset(Flag(flag) for flag in data.get("flags", ())),
             query=data.get("query"),
             pack_choice=PackChoice(data.get("pack_choice", PackChoice.CHEAPEST)),
+            doubts=tuple(Doubt.from_dict(doubt) for doubt in data.get("doubts") or ()),
         )
 
 
@@ -279,6 +324,9 @@ class Sourcing:
     """False when there was nothing to search for (a blank name)."""
     usual_unavailable: bool = False
     """The remembered product was gone, out of stock or without a price, so it was searched."""
+    own_words: bool = False
+    """``query`` is the food's own search words, or its remembered search hint: the user steered
+    the search, so what it finds isn't doubted."""
 
     @property
     def source(self) -> Source:
@@ -310,6 +358,7 @@ class Sourcing:
             "error": _query_error_dict(self.error) if self.error is not None else None,
             "searched": self.searched,
             "usual_unavailable": self.usual_unavailable,
+            "own_words": self.own_words,
         }
 
     @classmethod
@@ -333,6 +382,7 @@ class Sourcing:
             error=_query_error(error) if error is not None else None,
             searched=data.get("searched", True) is not False,
             usual_unavailable=data.get("usual_unavailable") is True,
+            own_words=data.get("own_words") is True,
         )
 
 
@@ -477,17 +527,9 @@ class Proposal:
 
     def is_confirmed(self, line: ProposalLine) -> bool:
         """Every food on the line has its product confirmed: in the memory, or on the card."""
-        return all(self._confirmed(food_id, line.product_uid) for food_id in line.food_ids)
-
-    def _confirmed(self, food_id: int, product_uid: str) -> bool:
-        if self.decisions.confirmed.get(food_id) == product_uid:
-            return True
-        sourcing = self.sourcing.get(food_id)
-        return (
-            sourcing is not None
-            and sourcing.confirmed
-            and sourcing.product is not None
-            and sourcing.product.product_uid == product_uid
+        return all(
+            _confirmed(food_id, line.product_uid, self.sourcing, self.decisions)
+            for food_id in line.food_ids
         )
 
     def quantity_set(self, line: ProposalLine) -> bool:
@@ -922,7 +964,9 @@ async def async_source(
         rec = remembered[food_id]
         choice = memory.pack_choice(food_id) or pack_choice
         words = memory.search_words(food_id)
-        text = words or (rec.hint if rec is not None and rec.hint else None) or food.name
+        hint = rec.hint if rec is not None and rec.hint else None
+        text = words or hint or food.name
+        steered = bool(words or hint)
         if rec is not None and (product := available(looked_up.get(rec.product_uid))):
             found[food_id] = Sourcing(
                 food_id,
@@ -938,10 +982,12 @@ async def async_source(
             query = clean_query(text)
         except ValueError:
             found[food_id] = Sourcing(
-                food_id, text, choice, searched=False, usual_unavailable=gone
+                food_id, text, choice, searched=False, usual_unavailable=gone, own_words=steered
             )
             continue
-        found[food_id] = Sourcing(food_id, query, choice, usual_unavailable=gone)
+        found[food_id] = Sourcing(
+            food_id, query, choice, usual_unavailable=gone, own_words=steered
+        )
         to_search.append(food_id)
 
     if to_search:
@@ -1039,15 +1085,65 @@ def _with_flags(m: Match, extra: frozenset[Flag]) -> Match:
     return Match(m.product, m.pack, m.qty, m.leftover, m.score, m.flags | extra)
 
 
+def _confirmed(
+    food_id: int, product_uid: str, sourcing: Mapping[int, Sourcing], decisions: Decisions
+) -> bool:
+    """The food has this product confirmed: on the card in this basket, or in the memory."""
+    if decisions.confirmed.get(food_id) == product_uid:
+        return True
+    source = sourcing.get(food_id)
+    return (
+        source is not None
+        and source.confirmed
+        and source.product is not None
+        and source.product.product_uid == product_uid
+    )
+
+
+def _doubts(
+    line: ProposalLine, sourcing: Mapping[int, Sourcing], decisions: Decisions
+) -> tuple[Doubt, ...]:
+    """The foods of the line whose product a search chose and looks unlikely for them.
+
+    Not a food whose product is used as is (remembered, or chosen or confirmed on the card), nor
+    one the user steered with search words, nor one confirmed in this basket.
+    """
+    doubts: list[Doubt] = []
+    foods = {shopping.food.id: shopping.food for shopping in line.lines}
+    for food_id, food in foods.items():
+        source = sourcing.get(food_id)
+        if (
+            source is None
+            or source.product is not None
+            or source.own_words
+            or decisions.confirmed.get(food_id) == line.product_uid
+        ):
+            continue
+        if (reason := match_doubts(food.name, line.product.name)) is not None:
+            doubts.append(Doubt(food_id, food.name, reason))
+    return tuple(doubts)
+
+
 def _decided(
     line: ProposalLine, sourcing: Mapping[int, Sourcing], decisions: Decisions
 ) -> ProposalLine:
-    """The line with its other choices, and with what was decided for it on the card."""
+    """The line with its other choices, and with what was decided for it on the card.
+
+    Also what is doubted about it: an unlikely match for a food, and a product shared by foods
+    that aren't all confirmed for it.
+    """
     flags = set(line.flags)
     qty = line.qty
     if (packs := decisions.quantities.get(line.key)) is not None:
         qty = packs
         flags -= QUANTITY_FLAGS
+    doubts = _doubts(line, sourcing, decisions)
+    if doubts:
+        flags.add(Flag.UNLIKELY_MATCH)
+    if len(line.food_ids) > 1 and not all(
+        _confirmed(food_id, line.product_uid, sourcing, decisions) for food_id in line.food_ids
+    ):
+        flags.add(Flag.SHARED_PRODUCT)
     if all(decisions.confirmed.get(food_id) == line.product_uid for food_id in line.food_ids):
         flags -= CONFIRM_FLAGS
     return replace(
@@ -1055,6 +1151,7 @@ def _decided(
         qty=qty,
         flags=frozenset(flags),
         alternatives=_alternatives(line.lines, line.product_uid, sourcing),
+        doubts=doubts,
     )
 
 
