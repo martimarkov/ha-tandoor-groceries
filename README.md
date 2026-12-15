@@ -106,6 +106,38 @@ it runs a dry run, which writes nothing.
   threshold of 0 does the same at Sainsbury's. A change of these options that
   changes the charge gives the basket a new fingerprint, so an earlier approval
   or notification no longer applies.
+- **Foods to skip:** some things on a shopping list are not shopping, such as the
+  water in a recipe. The option **Foods to skip** is a box with one pattern per
+  line; a food whose name matches a whole pattern is left out of the basket as
+  *skipped*: it is not searched for or priced, it doesn't hold the basket in
+  review, and Tandoor is not touched. Capitals don't matter, `*` stands for
+  anything, and a food's plural name is checked too. It starts with `water`,
+  `water for *` and `reserved *water`, so "Water", "Water for the Rice" and
+  "Reserved Potato Water" are skipped, while "Coconut Water" and "Water
+  Chestnuts" are not. Entries are trimmed, blank lines are ignored, and there
+  can be up to 100 of up to 100 characters each; a pattern with no letter or
+  digit (such as `*` alone, which would skip every food) is refused. Empty the
+  box to skip nothing. A basket keeps the list it was built with: a changed list
+  applies from the next build.
+- **Warnings about a match:** the shop's search can put the wrong thing in the
+  basket without saying so ("Creme Fraiche" found as a mushroom risotto, "Garlic
+  Clove" as garlic granules). Two flags now put such a line in review, like
+  "check quantity", until you look at it:
+  - **Unlikely match:** the product doesn't look like the food: none of the
+    food's words is in its name, it looks like something that isn't food (a hair
+    mask), like a ready meal or prepared dish (risotto, soup, pie), or like
+    another form of the food (granules, powder, flakes, cubes, pickled). The
+    card says which, in words. This is a rough check of the two names with
+    word lists that are a first cut (`basket/similarity.py`), so it will flag
+    some good matches and miss some bad ones.
+  - **Shared product:** two or more foods ended on the same product, so one of
+    them may be missing ("Sambal Paste and Tomato Puree both use this
+    product"). Each food is checked against the product too.
+
+  **✓ Confirm** settles both for good: the product is remembered for each of its
+  foods, and the line is not flagged again. So does choosing another product, or
+  giving the food search words. A product that was remembered, or chosen on the
+  card, and a food with search words of its own, are never flagged.
 - **Which shops are offered:** the shop option, the shop select and
   `build_basket` offer only the shops the gateway has switched on that have had
   a login there (expired counts; never logged in, or not checked yet since the
@@ -113,8 +145,8 @@ it runs a dry run, which writes nothing.
   in the option and the select.
 - **A "Groceries" device:**
   - `sensor.groceries_basket_total`: the last basket's total in £, with the shop,
-    slot, when it was built, the counts (lines, new, to check, left out, not
-    found), the fingerprint's first 8 characters, and the lists `lines`,
+    slot, when it was built, the counts (lines, new, to check, left out, skipped,
+    not found), the fingerprint's first 8 characters, and the lists `lines`,
     `left_out` and `unmatched` for templates (not kept by the recorder);
   - `sensor.groceries_basket_status`: idle, building, review (something to
     check), ready or failed, and after Approve approved, filling, dry_run_done,
@@ -129,9 +161,9 @@ it runs a dry run, which writes nothing.
   - `button.groceries_build_basket`.
 - **Building:** reads the list and the Pantry again, then prices the lines the
   to-do list shows: remembered products by id, the rest by one search. Lines the
-  Pantry covers, lines in units the Pantry doesn't match ("check units") and
-  ticked lines are left out and listed. One build runs at a time. The basket and
-  the choices are kept over a restart.
+  Pantry covers, lines in units the Pantry doesn't match ("check units"), ticked
+  lines and skipped foods are left out and listed. One build runs at a time. The
+  basket and the choices are kept over a restart.
 - **Actions:** `tandoor_groceries.build_basket` (optionally for a `retailer` and
   `slot_id`) answers the total, the counts and the lines, for an automation;
   `tandoor_groceries.set_pack_choice` gives one food its own pack choice
@@ -169,6 +201,12 @@ check quantity and others). On a line:
   name from now on. Saving search words forgets the product and searches again
   at once.
 - **Have enough**, on a food bought although the Pantry has it in other units.
+
+A flagged line says why under its badges: "This product may not be what you
+need: it looks like a ready meal or a prepared dish." or "Sambal Paste and
+Tomato Puree both use this product." Foods on the skip list are listed under
+**Skipped**, each with the pattern that matched, such as `water for *`; there is
+nothing to do about them, and the list is changed in the options.
 
 Foods not found have the search words field and "Just this week". Foods left
 out are listed with the reason; a food the Pantry has in other units can be
