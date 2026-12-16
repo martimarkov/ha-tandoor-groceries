@@ -40,6 +40,8 @@ def test_defaults_for_an_entry_saved_before_the_basket() -> None:
         "low_basket_threshold": 50.0,
         "low_basket_charge": 7.5,
         "skip_foods": ["water", "water for *", "reserved *water"],
+        "ai_entity": None,
+        "ai_timeout": 60,
     }
 
 
@@ -57,6 +59,8 @@ def test_saved_values_are_read() -> None:
         "low_basket_threshold": 35.5,
         "low_basket_charge": 6.25,
         "skip_foods": ["salt", "* ice"],
+        "ai_entity": "ai_task.some_model",
+        "ai_timeout": 90,
     }
 
     options = GroceriesOptions.from_options(saved)
@@ -71,6 +75,8 @@ def test_saved_values_are_read() -> None:
         Decimal("35.5"),
         Decimal("6.25"),
         ("salt", "* ice"),
+        "ai_task.some_model",
+        90,
     )
     assert options.delivery_rule == DeliveryRule(Decimal("35.5"), Decimal("6.25"))
     assert options.as_options() == saved
@@ -113,6 +119,13 @@ def test_approvers_are_read_with_care() -> None:
         {"skip_foods": "water"},
         {"skip_foods": {"water": True}},
         {"skip_foods": 7},
+        {"ai_entity": "", "ai_timeout": None},
+        {"ai_entity": 7, "ai_timeout": "soon"},
+        {"ai_entity": "conversation.some_agent", "ai_timeout": True},
+        {"ai_entity": "ai_task.", "ai_timeout": 9},
+        {"ai_entity": ["ai_task.some_model"], "ai_timeout": 301},
+        {"ai_timeout": float("nan")},
+        {"ai_timeout": float("inf")},
     ],
 )
 def test_values_that_dont_fit_read_as_the_defaults(saved: dict) -> None:
@@ -245,3 +258,42 @@ def test_repeats_are_not_counted_against_the_most_patterns() -> None:
     typed = "\n".join(f"food {n % 100}" for n in range(250))
 
     assert len(parse_skip_foods(typed)) == 100
+
+
+# -- the AI check -------------------------------------------------------------------------------
+
+
+def test_the_ai_check_is_off_until_an_entity_is_chosen() -> None:
+    options = GroceriesOptions.from_options({})
+
+    assert options.ai_entity is None
+    assert options.ai_timeout == 60
+    assert GroceriesOptions.from_options({"ai_entity": None}).ai_entity is None
+    assert GroceriesOptions.from_options({"ai_entity": ""}).ai_entity is None
+    assert GroceriesOptions.from_options({"ai_entity": "   "}).ai_entity is None
+
+
+@pytest.mark.parametrize(
+    ("saved", "entity"),
+    [
+        ("ai_task.some_model", "ai_task.some_model"),
+        ("  AI_Task.Some_Model  ", "ai_task.some_model"),
+        # An entity that doesn't exist (yet) is kept: the check says it is unavailable.
+        ("ai_task.not_there_9", "ai_task.not_there_9"),
+        # Not an ai_task entity id: read as no check.
+        ("conversation.some_model", None),
+        ("some_model", None),
+        ("ai_task.some model", None),
+        ("ai_task.", None),
+    ],
+)
+def test_the_ai_entity_is_an_ai_task_entity_id(saved: str, entity: str | None) -> None:
+    assert GroceriesOptions.from_options({"ai_entity": saved}).ai_entity == entity
+
+
+@pytest.mark.parametrize(
+    ("saved", "seconds"),
+    [(10, 10), (300, 300), (45, 45), (45.9, 45), (9, 60), (301, 60), (0, 60), (-5, 60)],
+)
+def test_the_ai_time_limit_is_10_to_300_seconds(saved: float, seconds: int) -> None:
+    assert GroceriesOptions.from_options({"ai_timeout": saved}).ai_timeout == seconds

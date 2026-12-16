@@ -48,6 +48,9 @@ has no phone. Saving with nobody chosen clears the approvers.
 The foods to skip (``skip_foods``, PLAN.md 4.22) are one text field, one pattern per line, with
 ``*`` for anything; the lines are checked and cleaned (options.py ``parse_skip_foods``), and an
 empty field switches skipping off.
+The AI check of the matches (``ai_entity``, an ``ai_task`` entity, empty for none; ``ai_timeout``
+in seconds) is chosen with an entity selector limited to the ``ai_task`` domain; an entity that
+doesn't exist is kept as typed, and the check then says it is unavailable (basket/ai_check.py).
 The basket's other options are the mode, shop and pack choice. The shops are the ones the
 gateway's health answer lists as switched on that have had a login there, and the fake shop
 (gateway/models.py ``listed_retailers``); the saved shop stays offered while it is switched on.
@@ -73,6 +76,8 @@ from homeassistant.const import CONF_API_TOKEN, CONF_SCAN_INTERVAL, CONF_URL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -89,6 +94,9 @@ from yarl import URL
 from .approvers import person_name, phone_choices
 from .basket.matching import PackChoice
 from .const import (
+    AI_TASK_DOMAIN,
+    CONF_AI_ENTITY,
+    CONF_AI_TIMEOUT,
     CONF_APPROVAL_EXPIRY,
     CONF_APPROVERS,
     CONF_COUNT_UNIT,
@@ -113,12 +121,14 @@ from .const import (
     DOMAIN,
     FAKE_RETAILER,
     LOGGER,
+    MAX_AI_TIMEOUT,
     MAX_APPROVAL_EXPIRY,
     MAX_APPROVERS,
     MAX_LIMIT,
     MAX_LOW_BASKET_CHARGE,
     MAX_LOW_BASKET_THRESHOLD,
     MAX_SCAN_INTERVAL,
+    MIN_AI_TIMEOUT,
     MIN_APPROVAL_EXPIRY,
     MIN_LIMIT,
     MIN_LOW_BASKET_CHARGE,
@@ -564,6 +574,18 @@ def _groceries_schema(
         probatio.Optional(
             CONF_SKIP_FOODS, description={"suggested_value": skip}
         ): TextSelector(TextSelectorConfig(multiline=True)),
+        probatio.Optional(
+            CONF_AI_ENTITY, description={"suggested_value": current.ai_entity}
+        ): EntitySelector(EntitySelectorConfig(domain=AI_TASK_DOMAIN)),
+        probatio.Required(CONF_AI_TIMEOUT, default=current.ai_timeout): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_AI_TIMEOUT,
+                max=MAX_AI_TIMEOUT,
+                step=1,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="s",
+            )
+        ),
         probatio.Required(CONF_LIMIT, default=float(current.limit)): NumberSelector(
             NumberSelectorConfig(
                 min=MIN_LIMIT,

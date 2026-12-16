@@ -38,11 +38,19 @@ And one for what is never shopping (PLAN.md 4.22):
   ``water for *`` and ``reserved *water`` by default; an empty list switches skipping off. The
   options form takes one pattern per line (``parse_skip_foods``); the options hold a list.
 
+And two for the AI check of the matches (basket/ai_check.py), made through Home Assistant's AI Task:
+
+- ``ai_entity``: an ``ai_task`` entity, such as ``ai_task.some_model``; None (the default) means
+  the check is off. An entity that doesn't exist is kept: the check then says it is unavailable;
+- ``ai_timeout``: seconds one check may take, from 10 to 300; 60 by default.
+
 A value that isn't one of these (an older or hand-edited entry) reads as the default.
 """
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -51,6 +59,9 @@ from typing import Any
 from .basket.delivery import DeliveryRule
 from .basket.matching import PackChoice
 from .const import (
+    AI_TASK_DOMAIN,
+    CONF_AI_ENTITY,
+    CONF_AI_TIMEOUT,
     CONF_APPROVAL_EXPIRY,
     CONF_APPROVERS,
     CONF_COUNT_UNIT,
@@ -66,6 +77,7 @@ from .const import (
     CONF_SKIP_FOODS,
     CONF_USER,
     COUNT_UNIT,
+    DEFAULT_AI_TIMEOUT,
     DEFAULT_APPROVAL_EXPIRY,
     DEFAULT_LIMIT,
     DEFAULT_LOW_BASKET_CHARGE,
@@ -73,6 +85,7 @@ from .const import (
     DEFAULT_SKIP_FOODS,
     FAKE_RETAILER,
     GATEWAY_MODES,
+    MAX_AI_TIMEOUT,
     MAX_APPROVAL_EXPIRY,
     MAX_APPROVERS,
     MAX_LIMIT,
@@ -80,6 +93,7 @@ from .const import (
     MAX_LOW_BASKET_THRESHOLD,
     MAX_SKIP_FOODS,
     MAX_SKIP_LENGTH,
+    MIN_AI_TIMEOUT,
     MIN_APPROVAL_EXPIRY,
     MIN_LIMIT,
     MIN_LOW_BASKET_CHARGE,
@@ -191,6 +205,26 @@ def _expiry(value: Any) -> int:
     )
 
 
+_AI_ENTITY = re.compile(rf"{AI_TASK_DOMAIN}\.[a-z0-9_]+")
+
+
+def _ai_entity(value: Any) -> str | None:
+    """The saved AI Task entity id; None (the check is off) for none, or anything that isn't one."""
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if _AI_ENTITY.fullmatch(text):
+            return text
+    return None
+
+
+def _ai_timeout(value: Any) -> int:
+    """Seconds one AI check may take, from ``MIN_AI_TIMEOUT`` to ``MAX_AI_TIMEOUT``."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return DEFAULT_AI_TIMEOUT
+    seconds = int(value)
+    return seconds if MIN_AI_TIMEOUT <= seconds <= MAX_AI_TIMEOUT else DEFAULT_AI_TIMEOUT
+
+
 SKIP_TOO_MANY = "skip_foods_too_many"
 SKIP_TOO_LONG = "skip_foods_too_long"
 SKIP_NO_TEXT = "skip_foods_no_text"
@@ -261,6 +295,10 @@ class GroceriesOptions:
     """Pounds: delivery for a basket under the threshold, when the slot's price is lower."""
     skip_foods: tuple[str, ...] = DEFAULT_SKIP_FOODS
     """Patterns for the foods that are never shopping (basket/skip.py); empty: skip nothing."""
+    ai_entity: str | None = None
+    """The ``ai_task`` entity that checks the matches (basket/ai_check.py); None: no check."""
+    ai_timeout: int = DEFAULT_AI_TIMEOUT
+    """Seconds one AI check may take before it is given up."""
 
     @property
     def delivery_rule(self) -> DeliveryRule:
@@ -286,6 +324,8 @@ class GroceriesOptions:
             low_basket_threshold=_low_basket_threshold(options.get(CONF_LOW_BASKET_THRESHOLD)),
             low_basket_charge=_low_basket_charge(options.get(CONF_LOW_BASKET_CHARGE)),
             skip_foods=_skip_foods(options.get(CONF_SKIP_FOODS, DEFAULT_SKIP_FOODS)),
+            ai_entity=_ai_entity(options.get(CONF_AI_ENTITY)),
+            ai_timeout=_ai_timeout(options.get(CONF_AI_TIMEOUT)),
         )
 
     def as_options(self) -> dict[str, Any]:
@@ -300,4 +340,6 @@ class GroceriesOptions:
             CONF_LOW_BASKET_THRESHOLD: float(self.low_basket_threshold),
             CONF_LOW_BASKET_CHARGE: float(self.low_basket_charge),
             CONF_SKIP_FOODS: list(self.skip_foods),
+            CONF_AI_ENTITY: self.ai_entity,
+            CONF_AI_TIMEOUT: self.ai_timeout,
         }

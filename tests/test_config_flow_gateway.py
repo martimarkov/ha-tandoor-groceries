@@ -385,6 +385,7 @@ async def test_options_with_a_gateway_offer_the_basket(
         "low_basket_threshold": 50.0,
         "low_basket_charge": 7.5,
         "approval_expiry": 30,
+        "ai_timeout": 60,
     }
     assert field(result, "mode")[1].config["options"] == ["dry", "trolley", "live"]
     assert field(result, "mode")[1].config["translation_key"] == "mode"
@@ -423,6 +424,8 @@ async def test_options_with_a_gateway_offer_the_basket(
         "approvers": [],
         "approval_expiry": 30,
         "skip_foods": ["water", "water for *", "reserved *water"],
+        "ai_entity": None,
+        "ai_timeout": 60,
     }
 
 
@@ -460,6 +463,57 @@ async def test_options_save_the_low_basket_delivery_numbers(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["low_basket_threshold"] == 40.0
     assert entry.options["low_basket_charge"] == 6.25
+
+
+@pytest.mark.usefixtures("tandoor", "gateway")
+async def test_options_offer_an_ai_model_and_a_time_limit_for_the_ai_check(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    entry = with_gateway(config_entry)
+    result = await open_options(hass, entry)
+
+    # An entity selector limited to ai_task, with nothing chosen: the check is off.
+    marker, model = field(result, "ai_entity")
+    assert marker.description == {"suggested_value": None}
+    assert model.config["domain"] == ["ai_task"]
+    assert model.config["multiple"] is False
+    config = field(result, "ai_timeout")[1].config
+    assert (config["min"], config["max"], config["step"]) == (10, 300, 1)
+    assert config["unit_of_measurement"] == "s"
+    # A time outside 10 to 300 seconds is refused by the form.
+    for bad in (9, 301):
+        with pytest.raises(InvalidData):
+            await hass.config_entries.options.async_configure(
+                result["flow_id"], PANTRY_INPUT | {"ai_timeout": bad}
+            )
+    # So is an entity of another kind.
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], PANTRY_INPUT | {"ai_entity": "conversation.some_agent"}
+        )
+
+    # An ai_task entity that doesn't exist is allowed: the check reports it as unavailable.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        PANTRY_INPUT | {"ai_entity": "ai_task.not_there_yet", "ai_timeout": 120},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["ai_entity"] == "ai_task.not_there_yet"
+    assert entry.options["ai_timeout"] == 120
+
+    # The form suggests what was saved; clearing the box switches the check off again.
+    again = await hass.config_entries.options.async_init(entry.entry_id)
+    assert field(again, "ai_entity")[0].description == {"suggested_value": "ai_task.not_there_yet"}
+    assert field(again, "ai_timeout")[0].default() == 120
+    result = await hass.config_entries.options.async_configure(
+        again["flow_id"], PANTRY_INPUT | {"ai_timeout": 120}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["ai_entity"] is None
 
 
 @pytest.mark.usefixtures("tandoor", "gateway")
@@ -836,6 +890,8 @@ async def test_options_without_a_gateway_hide_the_basket_and_keep_it(
         "approvers": [{"user_id": "user-a", "notify": "mobile_app_phone_a"}],
         "approval_expiry": 15,
         "skip_foods": ["salt", "* ice"],
+        "ai_entity": "ai_task.some_model",
+        "ai_timeout": 120,
     }
     entry = MockConfigEntry(
         domain=DOMAIN,

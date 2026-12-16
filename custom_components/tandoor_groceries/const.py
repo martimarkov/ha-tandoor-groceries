@@ -76,6 +76,15 @@ CONF_SKIP_FOODS: Final = "skip_foods"
 DEFAULT_SKIP_FOODS: Final = ("water", "water for *", "reserved *water")
 MAX_SKIP_FOODS: Final = 100
 MAX_SKIP_LENGTH: Final = 100
+# The optional AI check of the basket's product matches (basket/ai_check.py), made through Home
+# Assistant's own AI Task, so no key is kept here: ``ai_entity`` is an ``ai_task`` entity, empty (the
+# default) for no check; ``ai_timeout`` is how many seconds one check may take before it is given up.
+CONF_AI_ENTITY: Final = "ai_entity"
+CONF_AI_TIMEOUT: Final = "ai_timeout"
+AI_TASK_DOMAIN: Final = "ai_task"
+DEFAULT_AI_TIMEOUT: Final = 60
+MIN_AI_TIMEOUT: Final = 10
+MAX_AI_TIMEOUT: Final = 300
 # The modes HA may ask for, lowest first. The gateway's GATEWAY_MAX_MODE caps them, and may
 # also be "pay", which comes later (C6).
 MODES: Final = ("dry", "trolley", "live")

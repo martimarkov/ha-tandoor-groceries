@@ -94,6 +94,16 @@ def test_the_skip_list_option_and_its_errors_have_text() -> None:
     assert "errors[CONF_SKIP_FOODS] = err.key" in source  # the flow shows what the parser says
 
 
+def test_the_ai_check_options_have_text() -> None:
+    """The model and the time limit on the options form, each with its explanation."""
+    init = load("strings.json")["options"]["step"]["init"]
+
+    assert {"ai_entity", "ai_timeout"} <= set(init["data"])
+    assert {"ai_entity", "ai_timeout"} <= set(init["data_description"])
+    source = (COMPONENT / "config_flow.py").read_text()
+    assert "EntitySelectorConfig(domain=AI_TASK_DOMAIN)" in source
+
+
 def _keys(module: object) -> set[str]:
     """A module's string constants that look like translation keys ("changed_in_tandoor")."""
     return {

@@ -504,6 +504,8 @@ ALL_OPTIONS = {
     "approvers",
     "approval_expiry",
     "skip_foods",
+    "ai_entity",
+    "ai_timeout",
 }
 # Without a gateway the basket's options aren't shown, but they are written (as saved, or the
 # defaults), as saving replaces every option.
@@ -517,6 +519,8 @@ BASKET_DEFAULTS = {
     "approvers": [],
     "approval_expiry": 30,
     "skip_foods": ["water", "water for *", "reserved *water"],
+    "ai_entity": None,
+    "ai_timeout": 60,
 }
 
 
