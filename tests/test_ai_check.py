@@ -6,6 +6,7 @@ The foods and products are those of the first real dry build at Sainsbury's (PLA
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -458,12 +459,19 @@ async def test_the_time_limit_is_for_all_the_calls_and_finished_ones_are_kept(
     hass: HomeAssistant, ai: FakeAiTask
 ) -> None:
     lines = [line(food) for food in range(1, CHUNK + 4)]  # two calls
-    ai.delay = 0.04
+    first = model()
 
-    result = await async_check(hass, ENTITY, lines, 0.07)  # time for the first, not the second
+    def answer(asked: list[dict[str, Any]]) -> Any:
+        ai.release = asyncio.Event()  # the second call is never answered
+        return first(asked)
+
+    ai.answer = answer
+
+    result = await async_check(hass, ENTITY, lines, 0.2)
 
     assert (result.status, result.reason) == (AiStatus.UNAVAILABLE, AiReason.TIMEOUT)
     assert set(result.verdicts) == {each.food_id for each in lines[:CHUNK]}
+    assert len(ai.calls) == 2
 
 
 @pytest.mark.parametrize(
