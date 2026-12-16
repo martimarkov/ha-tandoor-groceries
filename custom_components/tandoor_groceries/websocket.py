@@ -24,7 +24,9 @@ and ``delivery_threshold``, and ``delivery`` became the charge that counts (it w
 price, which is the same unless ``delivery_note`` says otherwise): the version stays 2. Version
 0.3.3 added the skipped foods (``skipped``, ``counts.skipped`` and the ``skipped`` reason in
 ``left_out``) and, on a line, ``doubts`` and ``shared_foods`` with the new flags
-``unlikely_match`` and ``shared_product``: the version stays 2.
+``unlikely_match`` and ``shared_product``: the version stays 2. Version 0.4.0 added the AI check
+of the matches (``ai``, and ``ai`` on a line, with the new flag ``ai_doubt`` and the refusal
+``ai_checking``): the version stays 2.
 
 - ``version``: 2.
 - ``entry_id``: the config entry.
@@ -49,6 +51,13 @@ price, which is the same unless ``delivery_note`` says otherwise): the version s
 - ``counts``: ``lines``; ``new`` (lines chosen by search); ``to_check`` (what needs a look: the
   status is ``ready`` at 0); ``left_out`` (every need left out, the skipped ones too);
   ``skipped`` (how many of those are skipped); ``unmatched``.
+- ``ai``: the AI check of the matches (the options' ``ai_entity``), as ``{status, reason,
+  checked, doubts}``. ``status`` is ``off`` (no AI model chosen, or no basket), ``checking`` (it
+  runs now; Approve waits for it, never longer than the options' time limit), ``done`` or
+  ``unavailable`` (``reason`` says why, by key: ``no_entity``, ``entity_missing``, ``timeout``,
+  ``error`` or ``bad_answer``; else null). An unavailable check blocks nothing. ``checked``: how
+  many lines carry a verdict (``ai`` on the line); ``doubts``: how many of them the AI doubts
+  and nobody has settled yet (the lines with ``ai_doubt``, counted in ``counts.to_check``).
 - ``lines``: what is bought, one line per product (below).
 - ``left_out``: the shopping lines not bought, each a *need* with its ``reason``: ``ticked``
   (ticked in Tandoor), ``on_hand`` ("We have it"), ``covered`` (the Pantry holds all of it),
@@ -108,8 +117,9 @@ A *line*:
 - ``product``: a *product*; ``qty``: how many packs; ``line_total``;
 - ``flags``: sorted, of ``new`` (chosen by search), ``check_quantity``, ``many_packs``,
   ``usual_unavailable``, ``stock_unknown``, ``sold_by_weight``, ``unlikely_match`` (the product
-  looks unlikely for one of its foods) and ``shared_product`` (two or more foods ended on it, and
-  it isn't confirmed for all of them). ``needs_review``: a flag other than ``new`` is on it;
+  looks unlikely for one of its foods), ``shared_product`` (two or more foods ended on it, and
+  it isn't confirmed for all of them) and ``ai_doubt`` (the AI check says it is wrong, or can't
+  tell, for one of its foods). ``needs_review``: a flag other than ``new`` is on it;
 - ``doubts``: why ``unlikely_match`` is there, one ``{food_id, food, reason}`` for each food the
   product looks unlikely for; empty without the flag. ``reason`` is a key, never words:
   ``no_common_word`` (no word of the food is in the product's name), ``not_food`` (it looks like
@@ -119,6 +129,16 @@ A *line*:
 - ``shared_foods``: the names of the foods that share the product, one for each of ``food_ids``
   in that order, when there are two or more; else empty. ``shared_product`` says it still needs
   a look;
+- ``ai``: what the AI check said about the line's product, null when it wasn't asked (a product
+  that is remembered or chosen on the card, a food with its own search words, a line confirmed
+  here, or no check): ``{food_id, verdict, reason, better}``. ``verdict`` is ``right``, ``wrong``
+  or ``unsure``, for the food ``food_id`` (the most doubtful of the line's foods, when it has
+  several); ``reason`` is one plain sentence from the model, text to be shown as it is and never
+  as markup, at most 140 characters, possibly empty; ``better`` is null, or ``{uid, name}`` of
+  one of the line's ``alternatives`` that the AI finds a better match (never any other product;
+  ``choose_product`` for ``food_id`` switches to it). Only ``wrong`` and ``unsure`` carry
+  ``ai_doubt`` in ``flags``; ``right`` is only a note that it was checked. Nothing is ever
+  switched by the AI;
 - ``source``: ``memory`` (a product used as is: remembered, or chosen on the card) or
   ``search``. ``query``: what was searched, for a line found by search; else null;
 - ``confirmed``: each of its foods has this product confirmed (``confirm_line``,
@@ -145,6 +165,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .basket.ai_check import AiStatus
 from .basket.builder import Proposal, ProposalLine
 from .basket.matching import Flag, Match
 from .basket.runner import BasketRunner, basket_counts, basket_signal
@@ -257,6 +278,7 @@ def basket_message(entry: TandoorConfigEntry) -> dict[str, Any]:
             "fingerprint": None,
             "built_at": None,
             "counts": dict(_NO_COUNTS),
+            "ai": _ai(None),
             "lines": [],
             "left_out": [],
             "skipped": [],
@@ -284,8 +306,40 @@ def basket_message(entry: TandoorConfigEntry) -> dict[str, Any]:
         if proposal is not None and runner.built_at is not None
         else None,
         "counts": _counts(proposal) if proposal is not None else dict(_NO_COUNTS),
+        "ai": _ai(runner),
         **_lists(proposal, gateway.memory.search_words),
         **_approving(runner),
+    }
+
+
+def _ai(runner: BasketRunner | None) -> dict[str, Any]:
+    """The event's ``ai``: where the AI check of the matches is, and what it found."""
+    if runner is None:
+        return {"status": AiStatus.OFF.value, "reason": None, "checked": 0, "doubts": 0}
+    proposal = runner.proposal
+    return {
+        "status": runner.ai_status.value,
+        "reason": runner.ai_reason.value if runner.ai_reason is not None else None,
+        "checked": proposal.ai_checked if proposal is not None else 0,
+        "doubts": proposal.ai_doubts if proposal is not None else 0,
+    }
+
+
+def _line_ai(line: ProposalLine) -> dict[str, Any] | None:
+    """A line's ``ai``: its most doubtful verdict, and the better product if it is on offer."""
+    verdict = line.ai_verdict
+    if verdict is None:
+        return None
+    better = None
+    for other in line.alternatives:
+        if verdict.better is not None and other.product.product_uid == verdict.better:
+            better = {"uid": other.product.product_uid, "name": other.product.name}
+            break
+    return {
+        "food_id": verdict.food_id,
+        "verdict": verdict.verdict,
+        "reason": verdict.reason,
+        "better": better,
     }
 
 
@@ -425,6 +479,7 @@ def _line(proposal: Proposal, line: ProposalLine, words: _Words) -> dict[str, An
             for doubt in line.doubts
         ],
         "shared_foods": _shared_foods(line),
+        "ai": _line_ai(line),
         "source": line.source,
         "query": line.query,
         "confirmed": proposal.is_confirmed(line),

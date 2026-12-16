@@ -50,6 +50,7 @@ from .test_groceries import gateway_entry, set_up
 SUBSCRIBE = "tandoor_groceries/basket/subscribe"
 
 NO_COUNTS = {"lines": 0, "new": 0, "to_check": 0, "left_out": 0, "skipped": 0, "unmatched": 0}
+NO_AI = {"status": "off", "reason": None, "checked": 0, "doubts": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -140,6 +141,7 @@ def unavailable(entry_id: str) -> dict[str, Any]:
         "fingerprint": None,
         "built_at": None,
         "counts": NO_COUNTS,
+        "ai": NO_AI,
         "lines": [],
         "left_out": [],
         "skipped": [],
@@ -213,6 +215,7 @@ async def test_the_first_message_is_the_whole_basket(
         "counts": {
             "lines": 2, "new": 2, "to_check": 7, "left_out": 6, "skipped": 0, "unmatched": 4,
         },
+        "ai": NO_AI,  # no AI model is chosen in this entry's options
         # No approvers are set in this entry's options, so nobody can approve.
         "limit": 120.0,
         "delivery": 1.5,
@@ -238,6 +241,7 @@ async def test_the_first_message_is_the_whole_basket(
         "needs_review": False,
         "doubts": [],
         "shared_foods": [],
+        "ai": None,
         "source": "search",
         "query": "beef mince",
         "confirmed": False,

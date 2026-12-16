@@ -20,6 +20,13 @@
  * "A and B both use this product" when foods share one. Confirming the line settles both. Foods on
  * the options' skip list (recipe water) are listed under "Skipped"; they are never searched.
  *
+ * When the options name an AI model, the header says "AI checking…" while the check of the
+ * matches runs (Approve waits for it), then how many lines it checked, or why it was unavailable
+ * (the event's "ai"). A line the AI doubts says why under its badges, in the AI's own words
+ * (shown as text, never as markup), and offers "Use this one instead: <product>" when the AI
+ * names one of the line's other products. A line it found right gets a small "AI checked" mark.
+ * Nothing is ever switched without a tap.
+ *
  * At the bottom, approvers get Approve and Cancel (the actions approve_basket and cancel_basket,
  * each after a confirm step), or the reason Approve isn't possible; above the lines, a panel says
  * what came of an approval (a dry run's answer, prices that moved, a blocked trolley). Their
@@ -79,6 +86,19 @@
     ready_meal: "it looks like a ready meal or a prepared dish",
     different_form:
       "it looks like a different form of the food, such as granules, flakes, cubes or pickled",
+  };
+  /** Why the AI check was unavailable, by the event's ai.reason (basket/ai_check.py AiReason). */
+  const AI_REASONS = {
+    no_entity: "no AI model is chosen in the options",
+    entity_missing: "the AI model chosen in the options isn't there or isn't available",
+    timeout: "the AI model took longer than the time limit in the options",
+    error: "the AI model returned an error",
+    bad_answer: "the AI model's answer couldn't be read",
+  };
+  /** What the AI check said about a doubted line, by verdict. */
+  const AI_VERDICTS = {
+    wrong: "The AI thinks this isn't what you need",
+    unsure: "The AI isn't sure this is what you need",
   };
   /** Why a food was left out, in the order they are listed. */
   const LEFT_OUT = {
@@ -318,6 +338,19 @@
       notes.push(`${namesList(shared)} ${shared.length === 2 ? "both" : "all"} use this product.`);
     }
     return notes;
+  }
+
+  /** What the AI check said about a line, in plain words; empty for a line it found right. */
+  function aiText(line) {
+    const ai = line.ai;
+    if (!ai || !AI_VERDICTS[ai.verdict]) {
+      return "";
+    }
+    const need = (line.needs || []).find((item) => item.food_id === ai.food_id);
+    const merged = line.food_ids.length > 1;
+    const head = `${AI_VERDICTS[ai.verdict]}${merged && need ? ` for ${need.food}` : ""}`;
+    const reason = String(ai.reason || "").trim();
+    return reason ? `${head}: ${sentence(reason)}` : `${head}.`;
   }
 
   function chip(text, tone, big = false) {
@@ -876,6 +909,13 @@
             this._foodName(foodId),
           );
           break;
+        case "use_better":
+          this._act(
+            key,
+            [["choose_product", { food_id: foodId, product_uid: target.dataset.product }]],
+            this._foodName(foodId),
+          );
+          break;
         case "search":
           this._searchWords(key, foodId);
           break;
@@ -1243,8 +1283,32 @@
           </div>
           ${this._spend(basket)}
           ${parts.length ? `<div class="dim small">${parts.join(" · ")}</div>` : ""}
+          ${this._aiNote(basket)}
           ${built.length ? `<div class="dim small">${built.join(" · ")}</div>` : ""}
         </div>`;
+    }
+
+    /** Where the AI check of the matches is: running, how it went, or why it wasn't made. */
+    _aiNote(basket) {
+      const ai = basket.ai;
+      if (!ai || basket.total == null) {
+        return "";
+      }
+      let text = "";
+      if (ai.status === "checking") {
+        text = "AI checking…";
+      } else if (ai.status === "unavailable") {
+        const why = AI_REASONS[ai.reason] || "it could not be done";
+        text =
+          `AI check unavailable: ${why}.` +
+          `${ai.checked ? ` ${plural(ai.checked, "line")} checked before that.` : ""}` +
+          ` It doesn't hold up the basket.`;
+      } else if (ai.status === "done" && ai.checked) {
+        text =
+          `AI checked ${plural(ai.checked, "line")}` +
+          `${ai.doubts ? `, ${ai.doubts} to look at` : ", no doubts"}`;
+      }
+      return text ? `<div class="dim small ai-note">${esc(text)}</div>` : "";
     }
 
     /** What is spent against the limit: the goods and the delivery charge, with a bar. */
@@ -1673,6 +1737,7 @@
                 ' aria-label="One pack more"',
               )}
             </span>
+            ${this._better(key, line, off)}
             ${confirmable ? button("confirm", "✓ Confirm", { key }, off, ' class="filled"') : ""}
             ${button(
               "toggle",
@@ -1688,13 +1753,39 @@
         </div>`;
     }
 
-    /** Under the badges: why the build doubts the product, and who shares it. */
+    /** Under the badges: why the build doubts the product, who shares it, what the AI said. */
     _why(line) {
       const notes = doubtsText(line);
-      if (!notes.length) {
+      const ai = aiText(line);
+      if (ai) {
+        notes.push(ai);
+      }
+      const checked =
+        line.ai && line.ai.verdict === "right"
+          ? `<span class="dim ai-ok" title="${esc(line.ai.reason || "")}">✓ AI checked</span>`
+          : "";
+      if (!notes.length && !checked) {
         return "";
       }
-      return `<div class="why">${notes.map((note) => `<span>${esc(note)}</span>`).join("")}</div>`;
+      return (
+        `<div class="why">${notes.map((note) => `<span>${esc(note)}</span>`).join("")}` +
+        `${checked}</div>`
+      );
+    }
+
+    /** The AI's suggestion, when it named one of the line's other products: one tap to use it. */
+    _better(key, line, off) {
+      const better = line.ai && line.ai.better;
+      if (!better || !line.flags.includes("ai_doubt")) {
+        return "";
+      }
+      return button(
+        "use_better",
+        `Use this one instead: ${esc(better.name)}`,
+        { key, food: line.ai.food_id, product: better.uid },
+        off,
+        ` title="Use this product for ${esc(this._foodName(line.ai.food_id))}"`,
+      );
     }
 
     _foodRow(key, food, merged, off) {
