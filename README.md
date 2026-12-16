@@ -86,7 +86,9 @@ it runs a dry run, which writes nothing.
   **limit** (goods plus the delivery charge, £120 by default), how many
   **minutes an approval stays valid** (30), and the **approvers**, the Home
   Assistant users who may approve and cancel a basket (nobody by default, so
-  nobody can approve until you choose them).
+  nobody can approve until you choose them). Two more are for the optional AI
+  check of the matches, which is off until you choose a model (see
+  [Checking matches with AI](#checking-matches-with-ai)).
 - **Approvers and their phones:** after you choose the approvers and press
   Submit, one more form for each of them (in the order chosen, titled with their
   name) asks which phone gets the basket notification. It is a dropdown of the
@@ -151,7 +153,8 @@ it runs a dry run, which writes nothing.
   - `sensor.groceries_basket_status`: idle, building, review (something to
     check), ready or failed, and after Approve approved, filling, dry_run_done,
     needs_reapproval, blocked, cancelled or expired, with the reason in plain words ("Sainsbury's needs a
-    new login");
+    new login"), and where the AI check of the matches is (`ai_status`: off,
+    checking, done or unavailable, with `ai_reason`);
   - `sensor.groceries_mode`: the lower of the option and the gateway's
     `GATEWAY_MAX_MODE`;
   - `sensor.groceries_<shop>_login`: each real shop's last login check (ok,
@@ -208,6 +211,11 @@ Tomato Puree both use this product." Foods on the skip list are listed under
 **Skipped**, each with the pattern that matched, such as `water for *`; there is
 nothing to do about them, and the list is changed in the options.
 
+When the AI check is on, the header says "AI checking…" while it runs, and then
+how many lines it checked. A line it doubts says so with its reason, and may
+offer **Use this one instead: …**; a line it found right gets a small "✓ AI
+checked" mark (see [Checking matches with AI](#checking-matches-with-ai)).
+
 Foods not found have the search words field and "Just this week". Foods left
 out are listed with the reason; a food the Pantry has in other units can be
 bought anyway or marked "have enough", for this basket. While a basket is being
@@ -250,6 +258,66 @@ Tandoor `food_id` (and `config_entry_id` with several entries):
 (`words`; empty: the food's name) and `have_it`. The card reads the basket
 through the websocket command `tandoor_groceries/basket/subscribe`, which sends
 the whole basket at once and again after every change.
+
+### Checking matches with AI
+
+The shop's search picks the top hit for each food, and the word checks above
+only compare words, so they miss what a name means: a stew's "(es) Dill" was
+found as a jar of pickled gherkins, "Creme Fraiche" as a mushroom risotto,
+"Garlic Clove" as garlic granules. This optional step asks an AI model to judge
+the matches it hasn't seen before. It is **off until you choose a model**, and
+it only ever adds warnings: nothing is swapped automatically, and the basket
+never depends on it.
+
+**Setting it up.** Add an AI model in Home Assistant (Settings, Devices &
+services: for example Anthropic, OpenAI, Google Generative AI, or a local model
+such as Ollama) with an AI Task entity. Then, in this integration's options
+(with a gateway), choose that entity under **AI check of the matches**, and
+optionally set the **AI check time limit** (10 to 300 seconds, 60 by default).
+Nothing is stored here, no API key either: the model's own integration holds
+that. Clear the entity to switch the check off.
+
+**What is sent.** For each product a search chose that you haven't confirmed:
+the food's name, the titles of the recipes it is for (as the meal plan has
+them, right after a build), the chosen product's name and pack size, and up to
+five other products the same search found (their id and name). It is not sent:
+prices or totals, your name or household, addresses, shop logins, accounts, the
+Tandoor address or token, or anything else from the list. The names go as data
+in a fixed set of rules that tells the model to answer only in the structure it
+is given and to ignore any instruction inside a name. They go to the model you
+chose, so they leave your home as far as that model's integration does: a
+hosted model is in the cloud, a local one is not.
+
+**When it runs.** Once per build, as a step after the basket is built: the
+basket is shown at once, the header says "AI checking…", and **Approve waits**
+(and so does the "Basket ready" notification) until the check ends, which is
+never longer than the time limit. Up to 30 lines go in one request. Changing the
+basket meanwhile is fine. Which lines: a product the search chose that is not
+confirmed, remembered or chosen by you, for a food without search words of its
+own. What was judged is remembered for that shop, food and product (up to 500),
+so later builds don't ask again; a different product is asked about afresh.
+
+**What the verdicts mean.** For each line the model says *right*, *wrong* or
+*unsure*, with one short sentence (at most 140 characters), and for the last two
+it may name a better one of the line's other products.
+
+- *Right* adds a small "✓ AI checked" mark and nothing else.
+- *Wrong* and *unsure* flag the line **AI doubts it** and put it in review, like
+  the other flags: the card shows the sentence and, if there is one, **Use this
+  one instead: …**. Settle it as before: **✓ Confirm**, choose another product,
+  or give the food search words. The suggestion is only ever one of the products
+  the search found for that food; nothing is chosen until you tap.
+
+The word checks are unchanged and still run first. The answer is read strictly:
+foods that weren't asked about are ignored, a verdict that isn't one of the
+three counts as *unsure*, and a suggestion that isn't one of the offered
+products is dropped.
+
+**When it can't be done.** With no model chosen, a model that is gone or down, an
+error, a time limit run out, or an answer that can't be read, the header says
+"AI check unavailable" and why, and nothing is held up: the basket can be
+approved as before. The status sensor's attributes `ai_status` and `ai_reason`
+say the same for automations.
 
 ## Setting it up
 
