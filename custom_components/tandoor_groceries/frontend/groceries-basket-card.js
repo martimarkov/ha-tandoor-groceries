@@ -101,6 +101,9 @@
   /** What can't be approved now, in plain words, by the refusal's key (strings.json). */
   const REASONS = {
     build_running: "The basket is being built. Approve is possible once the build is done.",
+    ai_checking:
+      "The AI is still checking the matches. Approve is possible once it is done, which " +
+      "takes no longer than the time limit in the options.",
     no_basket: "There is no basket yet. Build one first.",
     basket_closed: "This basket was cancelled or its approval ran out. Build it again.",
     approval_running: "The basket is being approved right now.",

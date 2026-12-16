@@ -225,8 +225,14 @@ class BasketStatusSensor(_BasketSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """The last failure, in plain words."""
-        return {"error": self._basket.error}
+        """The last failure, in plain words, and where the AI check of the matches is: ``off``,
+        ``checking``, ``done`` or ``unavailable`` (with its reason, else null)."""
+        basket = self._basket
+        return {
+            "error": basket.error,
+            "ai_status": basket.ai_status.value,
+            "ai_reason": basket.ai_reason.value if basket.ai_reason is not None else None,
+        }
 
 
 # -- the gateway --------------------------------------------------------------------------------

@@ -14,6 +14,8 @@ The Approve action is ``GROCERIES_APPROVE_<first 8 characters of the fingerprint
 the phone's own unlock (``authenticationRequired``). It is offered only when
 ``BasketRunner.approve_refusal()`` finds nothing against approving: a flagged basket, a basket
 over the limit or one with an unknown delivery price gets Open only, with the reason in the text.
+"Basket ready" waits until the build, and the AI check of the matches that follows it, are over
+(``BasketRunner.async_wait_check``); lines the check flagged count with the other flagged lines.
 The runner checks again when the button is pressed (``async_approve_as``); this module only finds
 out who pressed it.
 
@@ -63,6 +65,7 @@ REFUSALS = {
     "stale_fingerprint": "This basket changed, so nothing was approved. Open the new basket.",
     "already_approved": "This basket was approved already and its dry run is done.",
     "approval_running": "The basket is being approved right now.",
+    "ai_checking": "The AI is still checking the basket's matches. Try again in a minute.",
     "basket_closed": "This basket was cancelled or its approval ran out.",
     "no_basket": "There is no basket to approve.",
     "empty_basket": "The basket is empty, so nothing was approved.",
@@ -196,7 +199,15 @@ class BasketNotifier:
             if not runner.building:
                 break
             await asyncio.sleep(0)
-        if event.fingerprint != proposal.fingerprint or runner.proposal is not proposal:
+        # The AI check of the matches, if one runs, may flag lines: the notification says what
+        # the basket is like after it. It is over within the options' time limit.
+        await runner.async_wait_check()
+        proposal = runner.proposal  # the check may have added its verdicts to it
+        if (
+            proposal is None
+            or event.fingerprint != proposal.fingerprint
+            or event.fingerprint == self._sent_ready
+        ):
             return
         self._sent_ready = event.fingerprint
         refusal = runner.approve_refusal()

@@ -421,6 +421,9 @@
     "stale_fingerprint": {
       "message": "The basket has changed since you looked at it, so nothing was approved. Look at the new basket and approve that."
     },
+    "ai_checking": {
+      "message": "The AI is still checking the basket's matches, so it can't be approved yet. That takes a moment, and never longer than the time limit in the options."
+    },
     "needs_a_look": {
       "message": "{count} things in the basket need a look first, so it can't be approved yet."
     },

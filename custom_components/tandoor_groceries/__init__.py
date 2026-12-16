@@ -269,6 +269,11 @@ def _basket(
         limit=options.limit,
         delivery_rule=options.delivery_rule,
         skip_foods=options.skip_foods,
+        ai_entity=options.ai_entity,
+        ai_timeout=options.ai_timeout,
+        create_task=lambda coro, name: entry.async_create_background_task(
+            hass, coro, name, eager_start=False
+        ),
         approvers=options.approvers,
         approval_expiry=timedelta(minutes=options.approval_expiry),
         lines=lambda: [line for item in shown_items(entry) for line in item.lines],

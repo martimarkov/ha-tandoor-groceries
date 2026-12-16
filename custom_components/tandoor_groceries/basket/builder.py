@@ -106,6 +106,7 @@ from .matching import (
     per_pack,
     rank,
 )
+from .ai_check import MAX_OTHERS, AskLine, Candidate
 from .memory import Remembered
 from .similarity import DOUBT_REASONS, DoubtReason, match_doubts
 from .skip import is_skipped, skip_pattern
@@ -535,6 +536,45 @@ class Proposal:
     def quantity_set(self, line: ProposalLine) -> bool:
         """Its number of packs was set on the card."""
         return line.key in self.decisions.quantities
+
+    def ai_asks(self) -> tuple[AskLine, ...]:
+        """What the AI check would ask about this basket: one entry for each food whose product a
+        search chose and nobody has settled yet (basket/ai_check.py).
+
+        Not a food whose product is used as is (remembered, or chosen or confirmed on the card),
+        nor one the user steered with search words, nor one confirmed in this basket: the user
+        has seen those, and the word rules leave them alone too. A food on two lines with
+        different products is asked about once, for the first line. Each entry carries the
+        recipes the food is for and up to five other products its search found.
+        """
+        asks: dict[int, AskLine] = {}
+        for line in self.lines:
+            for food_id in line.food_ids:
+                source = self.sourcing.get(food_id)
+                if (
+                    food_id in asks
+                    or source is None
+                    or source.product is not None
+                    or source.own_words
+                    or self.decisions.confirmed.get(food_id) == line.product_uid
+                ):
+                    continue
+                mine = [shopping for shopping in line.lines if shopping.food.id == food_id]
+                recipes = dict.fromkeys(name for shopping in mine for name in shopping.recipe_names)
+                others = _alternatives(mine, line.product_uid, self.sourcing)
+                asks[food_id] = AskLine(
+                    food_id=food_id,
+                    food=mine[0].food.name,
+                    recipes=tuple(recipes),
+                    product_uid=line.product_uid,
+                    product=line.product.name,
+                    size=line.product.size,
+                    others=tuple(
+                        Candidate(other.product.product_uid, other.product.name)
+                        for other in others[:MAX_OTHERS]
+                    ),
+                )
+        return tuple(asks.values())
 
     def changed(
         self,

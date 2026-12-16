@@ -77,7 +77,8 @@ price, which is the same unless ``delivery_note`` says otherwise): the version s
   without a basket.
 - ``can_approve``: Approve would be accepted now, from anyone on the approvers list. When false,
   ``approve_reason`` says why, by the key of the refusal (strings.json "exceptions"):
-  ``build_running``, ``no_basket``, ``basket_closed``, ``approval_running``, ``basket_outdated``,
+  ``build_running``, ``ai_checking`` (the AI check of the matches is running), ``no_basket``,
+  ``basket_closed``, ``approval_running``, ``basket_outdated``,
   ``no_approvers``, ``needs_a_look``, ``already_approved``, ``not_ready``, ``empty_basket``,
   ``slot_price_unknown`` or ``over_limit``; else null.
 - ``approvers``: the user ids that may approve and cancel (the card shows the buttons to them).

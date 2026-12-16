@@ -126,6 +126,7 @@ def test_the_card_is_valid_javascript() -> None:
 
 APPROVE_REASONS = (
     runner.BUILD_RUNNING,
+    runner.AI_CHECKING,
     runner.NO_BASKET,
     runner.BASKET_CLOSED,
     runner.APPROVAL_RUNNING,

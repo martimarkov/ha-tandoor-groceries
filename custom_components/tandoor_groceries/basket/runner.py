@@ -45,6 +45,15 @@ being built. A new build keeps "Just this week", the packs and the "check units"
 until the basket is cancelled or expires; what was remembered stays.
 A basket saved by version 0.1 can't be changed: build it again.
 
+**The AI check** (optional, basket/ai_check.py). When the options name an AI entity, a build that
+ends starts a check of the products a search chose, as a follow-up step: the basket is shown and
+saved first, and ``ai_status`` is ``checking`` while the check runs, then ``done`` or
+``unavailable`` (with ``ai_reason``); ``off`` when no entity is chosen. The check never raises
+into the build, and an unavailable one blocks nothing. Approve is refused (``ai_checking``) only
+while it runs, which is never longer than the options' time limit. The "Basket ready"
+notification waits for it (``async_wait_check``). A new build, or giving the basket up, drops a
+check that is still running.
+
 All of it is saved in ``.storage/tandoor_groceries.<entry id>.basket``, so the basket, the
 choices and the approval outlive a restart. Its version is 1.3: 1.1 (0.1) kept no shopping
 lines, sourcing or decisions, and ``migrate`` reads it as a basket that can be shown but not
@@ -57,7 +66,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, tzinfo
@@ -73,6 +82,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..const import (
+    DEFAULT_AI_TIMEOUT,
     DEFAULT_APPROVAL_EXPIRY,
     DEFAULT_LIMIT,
     DEFAULT_SKIP_FOODS,
@@ -97,6 +107,7 @@ from ..gateway.models import PrepareResult, Product, Slot
 from ..shopping.merge import ShoppingLine
 from ..tandoor.models import Food
 from ..options import Approver, notify_name
+from .ai_check import AiReason, AiStatus, AiVerdict, AskLine, CheckResult, async_check
 from .approval import (
     Approval,
     DryRunResult,
@@ -124,6 +135,7 @@ STORAGE_MINOR_VERSION = 3
 
 # Translation keys of the errors raised here (strings.json "exceptions").
 BUILD_RUNNING = "build_running"
+AI_CHECKING = "ai_checking"
 BUILD_FAILED = "build_failed"
 SLOT_NOT_AVAILABLE = "slot_not_available"
 NO_BASKET = "no_basket"
@@ -526,6 +538,9 @@ class BasketRunner:
         limit: Decimal = Decimal(DEFAULT_LIMIT),
         delivery_rule: DeliveryRule = DeliveryRule(),
         skip_foods: tuple[str, ...] = DEFAULT_SKIP_FOODS,
+        ai_entity: str | None = None,
+        ai_timeout: float = DEFAULT_AI_TIMEOUT,
+        create_task: Callable[[Coroutine[Any, Any, None], str], asyncio.Task[None]] | None = None,
         approvers: tuple[Approver, ...] = (),
         approval_expiry: timedelta = timedelta(minutes=DEFAULT_APPROVAL_EXPIRY),
         lines: Callable[[], Iterable[ShoppingLine]],
@@ -539,6 +554,10 @@ class BasketRunner:
 
         ``label`` names a shop (from the gateway's health); ``refused`` is called when the
         gateway refuses its token, to ask for the new one.
+
+        ``ai_entity`` is the ``ai_task`` entity that checks the matches (None: no check) and
+        ``ai_timeout`` the seconds one check may take; ``create_task(coro, name)`` runs the check
+        as a background task (the config entry's, so unloading stops it).
         """
         self._hass = hass
         self._entry_id = entry_id
@@ -552,6 +571,15 @@ class BasketRunner:
         self._limit = limit
         self._delivery_rule = delivery_rule
         self._skip_foods = skip_foods
+        self._ai_entity = ai_entity
+        self._ai_timeout = ai_timeout
+        self._create_task = create_task or (
+            lambda coro, name: hass.async_create_background_task(coro, name, eager_start=False)
+        )
+        self._ai_task: asyncio.Task[None] | None = None
+        """The check that is running now."""
+        self._ai_generation = 0
+        """Raised by every build and every giving up, so a check of an older basket is dropped."""
         self._approvers = approvers
         self._approval_expiry = approval_expiry
         self._expiry: CALLBACK_TYPE | None = None
@@ -588,6 +616,12 @@ class BasketRunner:
         """What was approved, by whom, and what came of it; None until Approve."""
         self.closed = False
         """The basket was cancelled, or its approval expired: the next build starts afresh."""
+        self.ai_status = AiStatus.OFF
+        """Where the AI check of the basket is: ``off`` when none was made."""
+        self.ai_reason: AiReason | None = None
+        """Why the check was ``unavailable``."""
+        self.ai_verdicts: dict[int, AiVerdict] = {}
+        """What the last check said, by food id."""
 
     # -- state --------------------------------------------------------------------------------
 
@@ -595,6 +629,11 @@ class BasketRunner:
     def building(self) -> bool:
         """Whether a build is running (or waiting for a change to the basket to finish)."""
         return self._building
+
+    @property
+    def ai_checking(self) -> bool:
+        """Whether the AI check is running (Approve is refused until it is over)."""
+        return self.ai_status is AiStatus.CHECKING
 
     @property
     def editable(self) -> bool:
@@ -747,8 +786,10 @@ class BasketRunner:
 
     @callback
     def async_stop(self) -> None:
-        """The config entry is being unloaded: stop the timer that ends an approval."""
+        """The config entry is being unloaded: stop the timer that ends an approval, and the AI
+        check."""
         self._disarm_expiry()
+        self._cancel_check()
 
     async def async_remove(self) -> None:
         """Delete the saved basket (the config entry was removed)."""
@@ -894,6 +935,7 @@ class BasketRunner:
         self.status, self.error = review_status(proposal), None
         self.closed = False
         self._drop_approval()
+        asks = self._ai_start(proposal)
         await self._save()
         LOGGER.debug(
             "Built a basket at %s: %d lines, £%s, %s",
@@ -902,6 +944,11 @@ class BasketRunner:
             proposal.total,
             proposal.short_fingerprint,
         )
+        if self.ai_checking:
+            # After the basket is shown and saved. The notification waits for it; Approve can't.
+            self._ai_task = self._create_task(
+                self._run_check(self._ai_generation, asks), "tandoor_groceries AI check"
+            )
         if self.status is Status.READY:
             self._announce("ready")
         return proposal
@@ -911,6 +958,62 @@ class BasketRunner:
         if self.proposal is None or self.closed:
             return None
         return _carried(self.proposal.decisions)
+
+    # -- the AI check -------------------------------------------------------------------------
+
+    def _ai_start(self, proposal: Proposal) -> tuple[AskLine, ...]:
+        """A basket was built: drop the check of the one before, and say what this one gets.
+
+        ``off`` without an AI entity; ``checking`` when there are products to ask about (the
+        caller starts the check); ``done`` when there are none.
+        """
+        self._cancel_check()
+        self.ai_reason, self.ai_verdicts = None, {}
+        if not self._ai_entity:
+            self.ai_status = AiStatus.OFF
+            return ()
+        asks = proposal.ai_asks()
+        self.ai_status = AiStatus.CHECKING if asks else AiStatus.DONE
+        return asks
+
+    def _cancel_check(self) -> None:
+        """Give up a check that is running (a new basket, a basket given up, or an unload)."""
+        self._ai_generation += 1
+        task, self._ai_task = self._ai_task, None
+        if task is not None and not task.done():
+            task.cancel()
+        if self.ai_status is AiStatus.CHECKING:
+            self.ai_status, self.ai_reason = AiStatus.OFF, None
+
+    async def _run_check(self, generation: int, asks: tuple[AskLine, ...]) -> None:
+        """Ask, then (once the lock is free) record how it went and tell the listeners."""
+        try:
+            result = await async_check(self._hass, self._ai_entity, asks, self._ai_timeout)
+        except Exception as err:  # noqa: BLE001 - never into the build: it answers, it doesn't raise
+            LOGGER.warning("The AI check failed in a way it didn't expect: %r", err)
+            result = CheckResult(AiStatus.UNAVAILABLE, AiReason.ERROR)
+        async with self._lock:
+            if generation != self._ai_generation:
+                return  # another basket since
+            self._ai_task = None
+            self.ai_status, self.ai_reason = result.status, result.reason
+            self.ai_verdicts = dict(result.verdicts)
+            LOGGER.debug(
+                "The AI check ended %s%s: %d of %d lines",
+                result.status.value,
+                f" ({result.reason.value})" if result.reason else "",
+                len(result.verdicts),
+                len(asks),
+            )
+            await self._save()
+            self._changed()
+
+    async def async_wait_check(self) -> None:
+        """Wait until no AI check is running. It ends within the options' time limit."""
+        while (task := self._ai_task) is not None:
+            await asyncio.wait({task})
+            if self._ai_task is task:  # ended without clearing itself (cancelled from outside)
+                self._ai_task = None
 
     # -- the approval's time limit ----------------------------------------------------------------
 
@@ -968,7 +1071,7 @@ class BasketRunner:
         """Why the basket can't be approved now, whoever asks; None when it can.
 
         The one place the card's ``can_approve`` and Approve itself ask. In this order: a build
-        is running, there is no basket, it was given up or can't be changed, an approval is
+        is running, the AI check is running (never longer than its time limit), there is no basket, it was given up or can't be changed, an approval is
         running, nobody may approve, something needs a look, it was approved already, it isn't
         ready, it holds nothing, its slot has no price, it is over the spending limit.
         """
@@ -977,6 +1080,8 @@ class BasketRunner:
     def _structural_refusal(self) -> Refusal | None:
         if self._building:
             return Refusal(BUILD_RUNNING)
+        if self.ai_checking:
+            return Refusal(AI_CHECKING)
         if self.proposal is None:
             return Refusal(NO_BASKET)
         if self.closed:
@@ -1286,6 +1391,7 @@ class BasketRunner:
             if self.proposal is None or self.closed or self.status is Status.IDLE:
                 raise Refusal(NOTHING_TO_CANCEL).error()
             self._disarm_expiry()
+            self._cancel_check()
             self.status, self.error, self.closed = Status.CANCELLED, None, True
             LOGGER.debug("Basket %s cancelled", self.proposal.short_fingerprint)
             await self._save()
