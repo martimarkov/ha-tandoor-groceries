@@ -232,7 +232,7 @@ def test_the_card_offers_confirm_for_exactly_the_flags_confirming_settles() -> N
 
     assert confirmable is not None
     assert set(re.findall(r'"(\w+)"', confirmable.group(1))) == {f.value for f in CONFIRM_FLAGS}
-    assert {Flag.UNLIKELY_MATCH, Flag.SHARED_PRODUCT} <= REVIEW_FLAGS & CONFIRM_FLAGS
+    assert {Flag.UNLIKELY_MATCH, Flag.SHARED_PRODUCT, Flag.AI_DOUBT} <= REVIEW_FLAGS & CONFIRM_FLAGS
 
 
 @pytest.mark.parametrize("reason", DOUBT_REASONS)

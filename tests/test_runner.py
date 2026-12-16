@@ -83,17 +83,22 @@ def test_slot_choices_are_the_available_ones_each_labelled_once() -> None:
     )
 
 
-def test_the_store_migrates_from_1_2_and_1_1_to_1_3() -> None:
+def test_the_store_migrates_from_1_3_1_2_and_1_1_to_1_4() -> None:
     old = {"status": "ready", "proposal": {"retailer": "fake", "lines": []}}
+    no_ai = {"ai": None, "ai_cache": []}
 
-    assert migrate(1, 2, old) == {"approval": None, "closed": False, **old}
-    assert migrate(1, 3, old) is old  # already as it is now
+    assert migrate(1, 3, old) == {**no_ai, **old}  # 0.3: no AI check yet
+    assert migrate(1, 2, old) == {"approval": None, "closed": False, **no_ai, **old}
+    assert migrate(1, 4, old) is old  # already as it is now
+    assert migrate(1, 5, old) is old  # a newer one is read as it is
     from_0_1 = migrate(1, 1, old)
-    assert from_0_1["approval"] is None
+    assert from_0_1["approval"] is None and from_0_1["ai"] is None
     assert from_0_1["proposal"]["shopping"] is None
     assert migrate(1, 2, "not a dict") == "not a dict"
     # What is saved already is kept.
     assert migrate(1, 2, {"approval": {"x": 1}, "closed": True})["closed"] is True
+    saved = {"ai": {"status": "done", "reason": None}, "ai_cache": [{"food_id": 1}]}
+    assert migrate(1, 3, saved) == saved
 
 
 @pytest.mark.parametrize(

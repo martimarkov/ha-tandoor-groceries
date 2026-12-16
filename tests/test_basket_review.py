@@ -128,7 +128,7 @@ async def test_a_restart_keeps_the_other_products_and_the_decisions(
     before = runner.proposal
     assert before.lines[0].alternatives  # the drop-down's other products
     saved = hass_storage[store_key(hass)]
-    assert (saved["version"], saved["minor_version"]) == (1, 3)
+    assert (saved["version"], saved["minor_version"]) == (1, 4)
     gateway.requests.clear()
 
     await reload(hass)
@@ -159,7 +159,7 @@ async def test_a_basket_saved_by_version_0_1(
     assert hass.states.get(TOTAL).state == "5.09"
     assert hass.states.get(STATUS).state == "review"
     saved = hass_storage[store_key(hass)]
-    assert (saved["version"], saved["minor_version"]) == (1, 3)
+    assert (saved["version"], saved["minor_version"]) == (1, 4)
     proposal = saved["data"]["proposal"]
     assert (proposal["shopping"], proposal["sourcing"], proposal["decisions"]) == (None, [], {})
     runner = basket(hass)

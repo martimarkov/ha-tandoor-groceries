@@ -533,7 +533,7 @@ async def test_a_restart_keeps_the_approval_and_its_timer(
     await approve(hass, fp(ready), hass_admin_user.id)
     before = ready.approval
     saved = hass_storage[store_key(hass)]
-    assert (saved["version"], saved["minor_version"]) == (1, 3)
+    assert (saved["version"], saved["minor_version"]) == (1, 4)
     assert saved["data"]["status"] == "dry_run_done"
 
     await reload(hass)
@@ -595,7 +595,7 @@ async def test_a_basket_saved_before_approving_existed_is_read(
     runner = basket(hass)
     assert (runner.status, runner.approval, runner.closed) == (Status.READY, None, False)
     assert runner.slot.price is None  # read again with the next slot read
-    assert (hass_storage[store_key(hass)]["minor_version"]) == 3
+    assert (hass_storage[store_key(hass)]["minor_version"]) == 4
 
 
 # -- cancelling and what carries over ------------------------------------------------------------

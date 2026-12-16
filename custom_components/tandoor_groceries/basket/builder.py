@@ -106,7 +106,7 @@ from .matching import (
     per_pack,
     rank,
 )
-from .ai_check import MAX_OTHERS, AskLine, Candidate
+from .ai_check import MAX_OTHERS, AiVerdict, AskLine, Candidate
 from .memory import Remembered
 from .similarity import DOUBT_REASONS, DoubtReason, match_doubts
 from .skip import is_skipped, skip_pattern
@@ -122,6 +122,7 @@ REVIEW_FLAGS = frozenset(
         Flag.SOLD_BY_WEIGHT,
         Flag.UNLIKELY_MATCH,
         Flag.SHARED_PRODUCT,
+        Flag.AI_DOUBT,
     }
 )
 """The flags that need a look before approval. NEW doesn't: approving confirms new products."""
@@ -136,9 +137,13 @@ CONFIRM_FLAGS = frozenset(
         Flag.STOCK_UNKNOWN,
         Flag.UNLIKELY_MATCH,
         Flag.SHARED_PRODUCT,
+        Flag.AI_DOUBT,
     }
 )
 """What confirming a line's product on the card settles."""
+
+_AI_ORDER = ("right", "unsure", "wrong")
+"""The AI check's verdicts, the least doubtful first."""
 
 NO_NAME = "There is no name to search for"
 
@@ -234,6 +239,14 @@ class ProposalLine:
     """How the product was chosen: the first food's own pack choice, else the basket's."""
     doubts: tuple[Doubt, ...] = ()
     """The foods the product looks unlikely for, and why (with ``UNLIKELY_MATCH`` in ``flags``)."""
+    ai: tuple[AiVerdict, ...] = ()
+    """What the AI check said about this product for the line's foods, one for each food it was
+    asked about (``AI_DOUBT`` in ``flags`` when one of them doubts it)."""
+
+    @property
+    def ai_verdict(self) -> AiVerdict | None:
+        """The verdict the card shows for the line: the most doubtful of its foods'."""
+        return max(self.ai, key=lambda verdict: _AI_ORDER.index(verdict.verdict), default=None)
 
     @property
     def product_uid(self) -> str:
@@ -277,6 +290,7 @@ class ProposalLine:
             "query": self.query,
             "pack_choice": self.pack_choice.value,
             "doubts": [doubt.as_dict() for doubt in self.doubts],
+            "ai": [verdict.as_dict() for verdict in self.ai],
         }
 
     @classmethod
@@ -295,6 +309,7 @@ class ProposalLine:
             query=data.get("query"),
             pack_choice=PackChoice(data.get("pack_choice", PackChoice.CHEAPEST)),
             doubts=tuple(Doubt.from_dict(doubt) for doubt in data.get("doubts") or ()),
+            ai=_saved_verdicts(data.get("ai")),
         )
 
 
@@ -469,6 +484,10 @@ class Proposal:
     """The low-basket numbers ``delivery`` was worked out with (the options; not saved)."""
     skip: tuple[str, ...] = ()
     """The patterns of the foods left out as ``skipped`` (the options when it was built; saved)."""
+    ai: Mapping[int, AiVerdict] = field(default_factory=dict)
+    """What the AI check said, by food id (basket/ai_check.py): kept across the card's changes. A
+    verdict shows on a line only while the line still has the product it was given for, and
+    nobody has settled that product (``_ai_verdicts``)."""
 
     @property
     def spend(self) -> Decimal:
@@ -510,6 +529,16 @@ class Proposal:
     def needs_review(self) -> bool:
         """Something needs a look before approval: the basket is "review", not "ready"."""
         return self.to_check > 0
+
+    @property
+    def ai_checked(self) -> int:
+        """How many lines carry a verdict of the AI check."""
+        return sum(bool(line.ai) for line in self.lines)
+
+    @property
+    def ai_doubts(self) -> int:
+        """How many lines the AI check doubts and nobody has settled."""
+        return sum(Flag.AI_DOUBT in line.flags for line in self.lines)
 
     def foods(self) -> dict[int, Food]:
         """Every food the basket lists (bought, left out or not found), by id."""
@@ -581,8 +610,10 @@ class Proposal:
         *,
         sourcing: Mapping[int, Sourcing] | None = None,
         decisions: Decisions | None = None,
+        ai: Mapping[int, AiVerdict] | None = None,
     ) -> Proposal:
-        """The basket put together again with new sourcing or decisions (``assemble``)."""
+        """The basket put together again with new sourcing, decisions or AI verdicts
+        (``assemble``)."""
         if self.shopping is None:
             raise ValueError("A basket saved by version 0.1 can't be changed")
         return assemble(
@@ -594,6 +625,7 @@ class Proposal:
             slot_price=self.slot_price,
             delivery_rule=self.delivery_rule,
             skip=self.skip,
+            ai=self.ai if ai is None else ai,
         )
 
     def skipped_foods(self) -> tuple[tuple[Food, str], ...]:
@@ -664,6 +696,7 @@ class Proposal:
             "sourcing": [sourcing.as_dict() for sourcing in self.sourcing.values()],
             "decisions": self.decisions.as_dict(),
             "skip_foods": list(self.skip),
+            "ai": [verdict.as_dict() for verdict in self.ai.values()],
         }
 
     @classmethod
@@ -722,7 +755,20 @@ class Proposal:
             delivery=_money(data["delivery"]) if "delivery" in data else slot_price,
             # Saved before the skip list existed: nothing was skipped.
             skip=tuple(str(pattern) for pattern in data.get("skip_foods") or ()),
+            # Saved before the AI check existed: none was made.
+            ai={verdict.food_id: verdict for verdict in _saved_verdicts(data.get("ai"))},
         )
+
+
+def _saved_verdicts(data: Any) -> tuple[AiVerdict, ...]:
+    """The AI verdicts of a saved basket; one that can't be read is left out."""
+    verdicts: list[AiVerdict] = []
+    for item in data if isinstance(data, list) else ():
+        try:
+            verdicts.append(AiVerdict.from_dict(item))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return tuple(verdicts)
 
 
 def _shopping_line_dict(line: ShoppingLine) -> dict[str, Any]:
@@ -1052,13 +1098,16 @@ def assemble(
     slot_price: Decimal | None = None,
     delivery_rule: DeliveryRule | None = None,
     skip: Iterable[str] = (),
+    ai: Mapping[int, AiVerdict] | None = None,
 ) -> Proposal:
     """Put the basket together from its shopping lines, its foods' sourcing and the decisions.
 
     Pure: the gateway isn't asked. Every food to buy must have its sourcing; a food that
     matches a ``skip`` pattern is left out and needs none. Products used as is come first, then
-    those chosen by search, each in the order of the shopping lines.
+    those chosen by search, each in the order of the shopping lines. ``ai`` is what the AI check
+    said, by food id: it only ever adds a flag (``AI_DOUBT``) and a note to a line.
     """
+    ai = dict(ai or {})
     shopping = tuple(shopping)
     skip = tuple(skip)
     left_out, wanted = classify(shopping, decisions, skip)
@@ -1098,7 +1147,7 @@ def assemble(
         chosen = _with_flags(chosen, extra)
         searched.append(_Part(line, need, chosen, "search", False, source.pack_choice, query))
 
-    lines = tuple(_decided(line, sourcing, decisions) for line in _merge([*used, *searched]))
+    lines = tuple(_decided(line, sourcing, decisions, ai) for line in _merge([*used, *searched]))
     total = sum((line.line_total for line in lines), Decimal(0))
     delivery = delivery_charge(delivery_rule, retailer, total, slot_price).counted
     return Proposal(
@@ -1116,6 +1165,7 @@ def assemble(
         delivery=delivery,
         delivery_rule=delivery_rule,
         skip=skip,
+        ai=ai,
     )
 
 
@@ -1164,13 +1214,45 @@ def _doubts(
     return tuple(doubts)
 
 
+def _ai_verdicts(
+    line: ProposalLine,
+    sourcing: Mapping[int, Sourcing],
+    decisions: Decisions,
+    ai: Mapping[int, AiVerdict],
+) -> tuple[AiVerdict, ...]:
+    """The AI check's verdicts that hold for the line: for its foods, on the product it has.
+
+    The same foods ``_doubts`` looks at: not a food whose product is used as is (remembered, or
+    chosen or confirmed on the card), nor one the user steered with search words, nor one
+    confirmed in this basket. A verdict given for another product is no longer about this line.
+    """
+    verdicts: list[AiVerdict] = []
+    for food_id in line.food_ids:
+        verdict = ai.get(food_id)
+        source = sourcing.get(food_id)
+        if (
+            verdict is None
+            or verdict.product_uid != line.product_uid
+            or source is None
+            or source.product is not None
+            or source.own_words
+            or decisions.confirmed.get(food_id) == line.product_uid
+        ):
+            continue
+        verdicts.append(verdict)
+    return tuple(verdicts)
+
+
 def _decided(
-    line: ProposalLine, sourcing: Mapping[int, Sourcing], decisions: Decisions
+    line: ProposalLine,
+    sourcing: Mapping[int, Sourcing],
+    decisions: Decisions,
+    ai: Mapping[int, AiVerdict],
 ) -> ProposalLine:
     """The line with its other choices, and with what was decided for it on the card.
 
-    Also what is doubted about it: an unlikely match for a food, and a product shared by foods
-    that aren't all confirmed for it.
+    Also what is doubted about it: an unlikely match for a food, a product shared by foods that
+    aren't all confirmed for it, and what the AI check said (``ai``).
     """
     flags = set(line.flags)
     qty = line.qty
@@ -1180,6 +1262,9 @@ def _decided(
     doubts = _doubts(line, sourcing, decisions)
     if doubts:
         flags.add(Flag.UNLIKELY_MATCH)
+    verdicts = _ai_verdicts(line, sourcing, decisions, ai)
+    if any(verdict.doubtful for verdict in verdicts):
+        flags.add(Flag.AI_DOUBT)
     if len(line.food_ids) > 1 and not all(
         _confirmed(food_id, line.product_uid, sourcing, decisions) for food_id in line.food_ids
     ):
@@ -1192,6 +1277,7 @@ def _decided(
         flags=frozenset(flags),
         alternatives=_alternatives(line.lines, line.product_uid, sourcing),
         doubts=doubts,
+        ai=verdicts,
     )
 
 

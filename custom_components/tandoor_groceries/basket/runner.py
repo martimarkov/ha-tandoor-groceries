@@ -55,11 +55,13 @@ notification waits for it (``async_wait_check``). A new build, or giving the bas
 check that is still running.
 
 All of it is saved in ``.storage/tandoor_groceries.<entry id>.basket``, so the basket, the
-choices and the approval outlive a restart. Its version is 1.3: 1.1 (0.1) kept no shopping
+choices and the approval outlive a restart. Its version is 1.4: 1.1 (0.1) kept no shopping
 lines, sourcing or decisions, and ``migrate`` reads it as a basket that can be shown but not
-changed; 1.2 kept no approval. An approval found ``approved`` or ``filling`` after a restart is
-``failed`` (nothing was written); ``dry_run_done`` keeps its timer, or is ``expired``. 0.1 and
-0.2 read 1.3 as it is, so going back a version keeps working.
+changed; 1.2 kept no approval; 1.3 kept no AI check. An approval found ``approved`` or
+``filling`` after a restart is ``failed`` (nothing was written); ``dry_run_done`` keeps its
+timer, or is ``expired``. A check found ``checking`` after a restart is ``unavailable`` (it was
+cut short). The AI verdicts are remembered by shop, food and product (``ai_cache``), so a
+product that was judged once is not asked about again; older versions read 1.4 as it is.
 """
 
 from __future__ import annotations
@@ -131,7 +133,9 @@ from .matching import Flag, PackChoice
 from .memory import ProductMemory, Remembered, RememberedProduct, search_text
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 3
+STORAGE_MINOR_VERSION = 4
+AI_CACHE_LIMIT = 500
+"""How many verdicts are remembered; the oldest go first."""
 
 # Translation keys of the errors raised here (strings.json "exceptions").
 BUILD_RUNNING = "build_running"
@@ -234,22 +238,27 @@ class Refusal:
 
 
 def migrate(major: int, minor: int, data: Any) -> Any:
-    """Read an older basket store: 1.1 (version 0.1) and 1.2 (0.2) become 1.3.
+    """Read an older basket store: 1.1 (version 0.1), 1.2 (0.2) and 1.3 (0.3) become 1.4.
 
     1.1 kept no shopping lines, sourcing or decisions, so its basket is marked as one that
     can be shown but not changed (``Proposal.editable``). 1.2 kept no approval, no "closed"
     mark and no slot price: none was approved, and the slot's price is read again with the
-    next slot read. Anything newer is read as it is.
+    next slot read. 1.3 kept no AI check: no verdicts and nothing remembered of them. Anything
+    newer is read as it is.
     """
-    if major == 1 and minor < 3 and isinstance(data, dict):
-        if minor < 2:
-            proposal = data.get("proposal")
-            if isinstance(proposal, dict):
-                data = {
-                    **data,
-                    "proposal": {"shopping": None, "sourcing": [], "decisions": {}, **proposal},
-                }
-        data = {"approval": None, "closed": False, **data}
+    if major == 1 and minor < 4 and isinstance(data, dict):
+        if minor < 3:
+            if minor < 2:
+                proposal = data.get("proposal")
+                if isinstance(proposal, dict):
+                    data = {
+                        **data,
+                        "proposal": {
+                            "shopping": None, "sourcing": [], "decisions": {}, **proposal
+                        },
+                    }
+            data = {"approval": None, "closed": False, **data}
+        data = {"ai": None, "ai_cache": [], **data}
     return data
 
 
@@ -621,7 +630,9 @@ class BasketRunner:
         self.ai_reason: AiReason | None = None
         """Why the check was ``unavailable``."""
         self.ai_verdicts: dict[int, AiVerdict] = {}
-        """What the last check said, by food id."""
+        """What the check said about this basket, by food id (also what was remembered)."""
+        self._ai_cache: dict[tuple[str, int, str], AiVerdict] = {}
+        """Every verdict kept, by shop, food and product, oldest first (``AI_CACHE_LIMIT``)."""
 
     # -- state --------------------------------------------------------------------------------
 
@@ -731,6 +742,7 @@ class BasketRunner:
         except ValueError:
             status = Status.IDLE
         self.closed = data.get("closed") is True
+        self._load_ai(data)
         self.approval = _saved_approval(data.get("approval"), self.proposal)
         self.error = None
         if status is Status.FAILED:
@@ -762,6 +774,36 @@ class BasketRunner:
             )
             await self._save()
 
+    def _load_ai(self, data: dict[str, Any]) -> None:
+        """Read the AI check's state and the verdicts kept. Anything that can't be read is left
+        out. A check cut short by a restart didn't finish, so it is ``unavailable``; without an AI
+        entity in the options there is no check."""
+        self._ai_cache = {}
+        kept = data.get("ai_cache")
+        for item in kept if isinstance(kept, list) else ():
+            try:
+                verdict = AiVerdict.from_dict(item)
+                self._ai_cache[(str(item["retailer"]), verdict.food_id, verdict.product_uid)] = (
+                    verdict
+                )
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+        while len(self._ai_cache) > AI_CACHE_LIMIT:
+            del self._ai_cache[next(iter(self._ai_cache))]
+        self.ai_status, self.ai_reason = AiStatus.OFF, None
+        saved = data.get("ai")
+        if self._ai_entity and isinstance(saved, dict) and self.proposal is not None:
+            try:
+                status = AiStatus(saved.get("status"))
+                reason = AiReason(saved["reason"]) if saved.get("reason") else None
+            except ValueError:
+                return
+            if status is AiStatus.CHECKING:
+                status, reason = AiStatus.UNAVAILABLE, AiReason.ERROR
+            self.ai_status, self.ai_reason = status, reason
+        if self.proposal is not None:
+            self.ai_verdicts = dict(self.proposal.ai)
+
     async def _save(self) -> None:
         await self._store.async_save(
             {
@@ -781,6 +823,14 @@ class BasketRunner:
                 "slot_label": self.slot_label,
                 "approval": self.approval.as_dict() if self.approval else None,
                 "closed": self.closed,
+                "ai": {
+                    "status": self.ai_status.value,
+                    "reason": self.ai_reason.value if self.ai_reason else None,
+                },
+                "ai_cache": [
+                    {"retailer": retailer, **verdict.as_dict()}
+                    for (retailer, _, _), verdict in self._ai_cache.items()
+                ],
             }
         )
 
@@ -928,6 +978,8 @@ class BasketRunner:
             decisions = proposal.decisions
             on_hand = decisions.on_hand | (self._on_hand_meanwhile & set(proposal.foods()))
             proposal = proposal.changed(decisions=replace(decisions, on_hand=on_hand))
+        # The AI verdicts remembered from earlier builds count at once; what is new is asked after.
+        proposal, asks = self._ai_start(proposal)
         # The new basket is shown from here, so "We have it" from now on changes it directly.
         self.proposal = proposal
         self.built_at = dt_util.now()
@@ -935,7 +987,6 @@ class BasketRunner:
         self.status, self.error = review_status(proposal), None
         self.closed = False
         self._drop_approval()
-        asks = self._ai_start(proposal)
         await self._save()
         LOGGER.debug(
             "Built a basket at %s: %d lines, £%s, %s",
@@ -961,20 +1012,41 @@ class BasketRunner:
 
     # -- the AI check -------------------------------------------------------------------------
 
-    def _ai_start(self, proposal: Proposal) -> tuple[AskLine, ...]:
+    def _ai_start(self, proposal: Proposal) -> tuple[Proposal, tuple[AskLine, ...]]:
         """A basket was built: drop the check of the one before, and say what this one gets.
 
-        ``off`` without an AI entity; ``checking`` when there are products to ask about (the
-        caller starts the check); ``done`` when there are none.
+        Without an AI entity the check is ``off`` and nothing is added. Otherwise the verdicts
+        remembered for this basket's products are applied, and what is left to ask is returned:
+        ``checking`` when there is any (the caller starts the check), ``done`` when there is
+        none.
         """
         self._cancel_check()
         self.ai_reason, self.ai_verdicts = None, {}
         if not self._ai_entity:
             self.ai_status = AiStatus.OFF
-            return ()
-        asks = proposal.ai_asks()
-        self.ai_status = AiStatus.CHECKING if asks else AiStatus.DONE
-        return asks
+            return proposal, ()
+        known: dict[int, AiVerdict] = {}
+        pending: list[AskLine] = []
+        for ask in proposal.ai_asks():
+            remembered = self._ai_cache.get((proposal.retailer, ask.food_id, ask.product_uid))
+            if remembered is None:
+                pending.append(ask)
+            else:
+                known[ask.food_id] = remembered.offered(ask.others)
+        self.ai_verdicts = known
+        if known and proposal.editable:
+            proposal = proposal.changed(ai=known)
+        self.ai_status = AiStatus.CHECKING if pending else AiStatus.DONE
+        return proposal, tuple(pending)
+
+    def _remember_verdicts(self, retailer: str, verdicts: Iterable[AiVerdict]) -> None:
+        """Keep the verdicts for the next builds, the newest last."""
+        for verdict in verdicts:
+            key = (retailer, verdict.food_id, verdict.product_uid)
+            self._ai_cache.pop(key, None)
+            self._ai_cache[key] = verdict
+        while len(self._ai_cache) > AI_CACHE_LIMIT:
+            del self._ai_cache[next(iter(self._ai_cache))]
 
     def _cancel_check(self) -> None:
         """Give up a check that is running (a new basket, a basket given up, or an unload)."""
@@ -997,7 +1069,10 @@ class BasketRunner:
                 return  # another basket since
             self._ai_task = None
             self.ai_status, self.ai_reason = result.status, result.reason
-            self.ai_verdicts = dict(result.verdicts)
+            proposal = self.proposal
+            if proposal is not None:
+                self._remember_verdicts(proposal.retailer, result.verdicts.values())
+            self.ai_verdicts = {**self.ai_verdicts, **result.verdicts}
             LOGGER.debug(
                 "The AI check ended %s%s: %d of %d lines",
                 result.status.value,
@@ -1005,6 +1080,11 @@ class BasketRunner:
                 len(result.verdicts),
                 len(asks),
             )
+            if proposal is not None and proposal.editable and result.verdicts:
+                # What changed in the basket meanwhile stays: it is put together from its parts.
+                self.proposal = proposal.changed(ai=self.ai_verdicts)
+                if self.status in (Status.REVIEW, Status.READY):
+                    self.status = review_status(self.proposal)
             await self._save()
             self._changed()
 
@@ -1071,8 +1151,8 @@ class BasketRunner:
         """Why the basket can't be approved now, whoever asks; None when it can.
 
         The one place the card's ``can_approve`` and Approve itself ask. In this order: a build
-        is running, the AI check is running (never longer than its time limit), there is no basket, it was given up or can't be changed, an approval is
-        running, nobody may approve, something needs a look, it was approved already, it isn't
+        is running, the AI check is running (never longer than its time limit), there is no
+        basket, it was given up or can't be changed, an approval is running, nobody may approve, something needs a look, it was approved already, it isn't
         ready, it holds nothing, its slot has no price, it is over the spending limit.
         """
         return self._structural_refusal() or self._content_refusal()

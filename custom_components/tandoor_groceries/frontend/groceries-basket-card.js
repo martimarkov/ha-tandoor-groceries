@@ -61,6 +61,7 @@
     sold_by_weight: ["Sold by weight", "warning"],
     unlikely_match: ["Unlikely match", "warning"],
     shared_product: ["Shared product", "warning"],
+    ai_doubt: ["AI doubts it", "warning"],
   };
   /** Flags that confirming the line's product settles (builder.py CONFIRM_FLAGS). */
   const CONFIRMABLE = [
@@ -69,6 +70,7 @@
     "stock_unknown",
     "unlikely_match",
     "shared_product",
+    "ai_doubt",
   ];
   /** Why a product looks unlikely for a food, by the event's reason (similarity.py). */
   const DOUBTS = {

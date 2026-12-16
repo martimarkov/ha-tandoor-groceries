@@ -126,6 +126,8 @@ class Flag(StrEnum):
     """The search chose a product that doesn't look like one of its foods (similarity.py)."""
     SHARED_PRODUCT = "shared_product"
     """Two or more foods ended on this one product, and it isn't confirmed for all of them."""
+    AI_DOUBT = "ai_doubt"
+    """The AI check says the product is wrong, or can't tell, for one of its foods (ai_check.py)."""
 
 
 @dataclass(frozen=True, slots=True)
